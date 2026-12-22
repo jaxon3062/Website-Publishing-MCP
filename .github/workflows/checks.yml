@@ -1,0 +1,29 @@
+name: Publishing checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: portfolio-mcp
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.WEBSITE_REPOSITORY || format('{0}/portfolio-website', github.repository_owner) }}
+          ref: ${{ vars.WEBSITE_REVISION }}
+          token: ${{ secrets.WEBSITE_READ_TOKEN || github.token }}
+          path: portfolio-website
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm --dir portfolio-website install --prod --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir portfolio-mcp install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir portfolio-mcp check
+      - run: pnpm --dir portfolio-mcp test
