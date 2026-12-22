@@ -123,13 +123,13 @@ input{font:1.4rem ui-monospace,monospace;letter-spacing:.1em;width:12ch}button{f
 }
 
 function pairingForm(flow: Flow, approval: string, error = "") {
-  return page("Connect an app to portfolio publishing", `
+  return page("Connect an app to Personal Website Publish MCP", `
 <p>Continue only if you just started this from your own app. It will be able to read drafts and publish or delete entries.</p>
 <p>After approval you return to ${new URL(flow.redirect).origin}.</p>
 ${error && `<p role="alert"><strong>${error}</strong></p>`}
 <form method="post" action="${pairPath}"><input type="hidden" name="approval" value="${approval}">
 <p><label>Pairing code<br><input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus></label></p>
-<p>Need one? Run <code>pnpm portfolio-mcp pair &lt;app&gt;</code> in the portfolio-mcp folder.</p>
+<p>Need one? Run <code>pnpm personal-web-publish pair &lt;app&gt;</code> in the personal-web-publish folder.</p>
 <button name="decision" value="approve">Connect</button><button name="decision" value="deny">Cancel</button></form>`);
 }
 
@@ -166,7 +166,7 @@ export function createOAuth(options: { origin: string; stateDir: string; checkAc
     } catch {
       res.status(503).send(page("Content storage is unavailable", `
 <p>New apps cannot connect until storage access is restored. This is not a problem with your app's login.</p>
-<p>Run <code>pnpm portfolio-mcp status</code> in the portfolio-mcp folder for details, then <code>pnpm portfolio-mcp auth login</code> if the credential needs replacing.</p>`));
+<p>Run <code>pnpm personal-web-publish status</code> in the personal-web-publish folder for details, then <code>pnpm personal-web-publish auth login</code> if the credential needs replacing.</p>`));
       return false;
     }
   }

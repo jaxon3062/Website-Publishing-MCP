@@ -18,4 +18,4 @@ fi
 uid=$(id -u)
 [[ $uid != 0 ]] || { echo 'Run as the content checkout owner, not root.' >&2; exit 1; }
 docker build --build-context "website=$context" --build-arg "WEBSITE_REVISION=$revision" \
-  --build-arg "HOST_UID=$uid" --build-arg "HOST_GID=$(id -g)" -t portfolio-mcp:local .
+  --build-arg "HOST_UID=$uid" --build-arg "HOST_GID=$(id -g)" -t personal-web-publish:local .

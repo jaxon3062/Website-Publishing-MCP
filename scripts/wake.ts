@@ -34,7 +34,7 @@ export function createWake({ backendPort, start, stop, idleMs = 15 * 60_000, sta
     try {
       await ensureRunning(host);
     } catch {
-      if (!res.destroyed) res.writeHead(503, { Connection: 'close', 'Retry-After': '10' }).end('Portfolio MCP could not start. Check Docker.');
+      if (!res.destroyed) res.writeHead(503, { Connection: 'close', 'Retry-After': '10' }).end('Personal Website Publish MCP could not start. Check Docker.');
       return;
     }
     if (!res.destroyed) forward(req, res);

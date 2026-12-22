@@ -6,11 +6,11 @@ import type { TokenRef } from './cloudflare.ts';
 
 export const modes = ['login', 'manual', 'demand'] as const;
 export type Mode = typeof modes[number];
-export const container = 'portfolio-mcp';
-const previewContainer = 'portfolio-preview';
+export const container = 'personal-web-publish';
+const previewContainer = 'personal-web-publish-preview';
 export const publicPort = 47831;
 const backendPort = 47832;
-const agent = 'com.portfolio-mcp.wake';
+const agent = 'com.personal-web-publish.wake';
 const root = resolve(import.meta.dirname, '..');
 
 /** Host preferences only; credentials stay in the Docker volume. */
@@ -81,7 +81,7 @@ export function launchAgent(helper: string, log: string, path: string) {
 }
 
 const plist = join(homedir(), 'Library/LaunchAgents', `${agent}.plist`);
-const support = join(homedir(), 'Library/Application Support/portfolio-mcp');
+const support = join(homedir(), 'Library/Application Support/personal-web-publish');
 const domain = () => `gui/${process.getuid!()}`;
 
 function removeHelper() {

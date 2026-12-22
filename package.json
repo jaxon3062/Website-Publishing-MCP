@@ -1,5 +1,5 @@
 {
-  "name": "portfolio-mcp",
+  "name": "personal-web-publish",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
   "packageManager": "pnpm@10.24.0",
   "scripts": {
     "start": "node src/server.ts",
-    "portfolio-mcp": "node scripts/portfolio.ts",
-    "deploy": "node scripts/portfolio.ts deploy",
+    "personal-web-publish": "node scripts/cli.ts",
+    "deploy": "node scripts/cli.ts deploy",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.ts"
   },

@@ -1,9 +1,9 @@
-name: portfolio-mcp
+name: personal-web-publish
 services:
   publisher:
-    image: portfolio-mcp:local
+    image: personal-web-publish:local
     # A fixed name guarantees one server per Docker host.
-    container_name: portfolio-mcp
+    container_name: personal-web-publish
     restart: '${PORTFOLIO_RESTART:-unless-stopped}'
     init: true
     ports:
@@ -35,8 +35,8 @@ services:
       retries: 3
   # The website itself, rendering unpublished files. It has no credentials, Git data or write access.
   preview:
-    image: portfolio-mcp:local
-    container_name: portfolio-preview
+    image: personal-web-publish:local
+    container_name: personal-web-publish-preview
     restart: '${PORTFOLIO_RESTART:-unless-stopped}'
     init: true
     working_dir: /app/portfolio-website

@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 
 FROM base AS dependencies
 RUN npm install --global pnpm@10.24.0 --ignore-scripts
-WORKDIR /app/portfolio-mcp
+WORKDIR /app/personal-web-publish
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 WORKDIR /app/portfolio-website
@@ -20,7 +20,7 @@ COPY --from=website . .
 RUN ASTRO_TELEMETRY_DISABLED=1 pnpm build
 
 FROM base
-WORKDIR /app/portfolio-mcp
+WORKDIR /app/personal-web-publish
 COPY --from=dependencies /app/ /app/
 COPY --from=site /site/dist/ /app/portfolio-website/dist/
 COPY --from=website scripts/ /app/portfolio-website/scripts/

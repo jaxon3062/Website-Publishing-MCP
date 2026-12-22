@@ -113,7 +113,7 @@ test('the LaunchAgent is a valid property list for paths with special characters
   const file = join(dir, 'agent.plist');
   writeFileSync(file, launchAgent('/A & B/wake.ts', '/A & B/wake.log', '/usr/bin'));
   const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }));
-  assert.deepEqual(plist.ProgramArguments, ['/usr/bin/env', 'node', '/A & B/wake.ts', '47831', '47832', 'portfolio-mcp', 'portfolio-preview']);
+  assert.deepEqual(plist.ProgramArguments, ['/usr/bin/env', 'node', '/A & B/wake.ts', '47831', '47832', 'personal-web-publish', 'personal-web-publish-preview']);
 });
 
 test('Cloudflare tokens cover one repository, are revoked when rejected and never appear in errors', t => {
@@ -174,10 +174,10 @@ test('omp registration preserves other settings, repeats safely and refuses conf
   writeFileSync(file, JSON.stringify({ $schema: 'x', mcpServers: { other } }), { mode: 0o600 });
   clients.omp!.register();
   const saved = readFileSync(file, 'utf8');
-  assert.deepEqual(JSON.parse(saved), { $schema: 'x', mcpServers: { other, portfolio: { type: 'http', url: endpoint } } });
+  assert.deepEqual(JSON.parse(saved), { $schema: 'x', mcpServers: { other, 'personal-web-publish': { type: 'http', url: endpoint } } });
   clients.omp!.register();
   assert.equal(readFileSync(file, 'utf8'), saved);
-  for (const text of [JSON.stringify({ mcpServers: { portfolio: { url: 'https://other.example' } } }), '{ damaged']) {
+  for (const text of [JSON.stringify({ mcpServers: { 'personal-web-publish': { url: 'https://other.example' } } }), '{ damaged']) {
     writeFileSync(file, text);
     assert.throws(() => clients.omp!.register());
     assert.equal(readFileSync(file, 'utf8'), text);

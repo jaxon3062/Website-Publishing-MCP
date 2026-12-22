@@ -245,7 +245,7 @@ export function createPublisher(settings: Settings) {
     ].join('') });
     const tree = await git(['write-tree'], { env });
     return git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', `${action} ${prefix} (${label})`, ...(notes ? ['-m', notes] : [])], {
-      env: { GIT_AUTHOR_NAME: label, GIT_AUTHOR_EMAIL: 'agent@localhost', GIT_COMMITTER_NAME: 'Portfolio MCP', GIT_COMMITTER_EMAIL: 'mcp@localhost' },
+      env: { GIT_AUTHOR_NAME: label, GIT_AUTHOR_EMAIL: 'agent@localhost', GIT_COMMITTER_NAME: 'Personal Website Publish MCP', GIT_COMMITTER_EMAIL: 'mcp@localhost' },
     });
   }
 
@@ -425,10 +425,10 @@ export function createPublisher(settings: Settings) {
       // A dry run negotiates push access but never updates a ref. The probe commit stays in a scratch repository.
       const env = { GIT_DIR: scratch };
       await git(['init', '--quiet', '--bare', scratch]);
-      const identity = { GIT_AUTHOR_NAME: 'Portfolio MCP', GIT_AUTHOR_EMAIL: 'mcp@localhost',
-        GIT_COMMITTER_NAME: 'Portfolio MCP', GIT_COMMITTER_EMAIL: 'mcp@localhost' };
+      const identity = { GIT_AUTHOR_NAME: 'Personal Website Publish MCP', GIT_AUTHOR_EMAIL: 'mcp@localhost',
+        GIT_COMMITTER_NAME: 'Personal Website Publish MCP', GIT_COMMITTER_EMAIL: 'mcp@localhost' };
       const probe = await git(['commit-tree', await git(['mktree'], { env, input: '' }), '-m', 'Access check'], { env: { ...env, ...identity } });
-      await git(['push', '--dry-run', '--', remote, `${probe}:refs/heads/portfolio-mcp-access-check`], {
+      await git(['push', '--dry-run', '--', remote, `${probe}:refs/heads/personal-web-publish-access-check`], {
         env, network: true, message: 'The credential can read the content repository but cannot write to it.',
       });
     });

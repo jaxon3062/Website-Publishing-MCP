@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: portfolio-mcp
+          path: personal-web-publish
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -24,6 +24,6 @@ jobs:
         with:
           node-version: 24
       - run: pnpm --dir portfolio-website install --prod --frozen-lockfile --ignore-scripts
-      - run: pnpm --dir portfolio-mcp install --frozen-lockfile --ignore-scripts
-      - run: pnpm --dir portfolio-mcp check
-      - run: pnpm --dir portfolio-mcp test
+      - run: pnpm --dir personal-web-publish install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir personal-web-publish check
+      - run: pnpm --dir personal-web-publish test

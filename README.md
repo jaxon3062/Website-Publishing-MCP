@@ -1,4 +1,4 @@
-# Portfolio MCP
+# Personal Website Publish MCP
 
 A local MCP server that lets your coding agents publish to your portfolio. One container serves every session on this computer at `http://127.0.0.1:47831/mcp` (use this address exactly, not `localhost`).
 
@@ -10,7 +10,7 @@ You need Node 24.2+, pnpm 10.24.0, Git, and Docker with Compose and Buildx. Clou
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm portfolio-mcp init
+pnpm personal-web-publish init
 ```
 
 Setup asks where to store content, when the server should run and which apps to connect. It creates `../portfolio-content` if missing. It never publishes, uploads local history or changes an existing checkout.
@@ -28,12 +28,12 @@ Remote repositories must already exist and may be empty. Setup confirms read and
 ## Connect apps
 
 ```sh
-pnpm portfolio-mcp connect claude   # or codex, omp
+pnpm personal-web-publish connect claude   # or codex, omp
 ```
 
-This adds a user-level entry, prints a one-time code and starts the app's own sign-in. Enter the code on the page that opens. The app stores and renews its login; no GitHub sign-in is involved. In omp, finish with `/mcp reload` and `/mcp reauth portfolio`.
+This adds a user-level entry, prints a one-time code and starts the app's own sign-in. Enter the code on the page that opens. The app stores and renews its login; no GitHub sign-in is involved. In omp, finish with `/mcp reload` and `/mcp reauth personal-web-publish`.
 
-For any other app, add the address above as an HTTP server, run `pnpm portfolio-mcp pair <name>` and sign in from the app. Codes last 10 minutes and work once. Names appear in the content history. Pairing the same name again replaces its previous login once the new one succeeds. Use different names for separate profiles. A login unused for 90 days expires.
+For any other app, add the address above as an HTTP server, run `pnpm personal-web-publish pair <name>` and sign in from the app. Codes last 10 minutes and work once. Names appear in the content history. Pairing the same name again replaces its previous login once the new one succeeds. Use different names for separate profiles. A login unused for 90 days expires.
 
 `clients` lists connected apps and `revoke <name>` disconnects one.
 
@@ -45,15 +45,15 @@ For any other app, add the address above as an HTTP server, run `pnpm portfolio-
 | `manual` | Runs after `start`, until `stop` or a Docker restart. |
 | `demand` (macOS) | A small login helper starts the server on the first request and stops it after 15 idle minutes. The first connection can take longer. |
 
-Change it with `pnpm portfolio-mcp mode <mode>`. The mode is kept when you update with `pnpm run deploy`. `start`, `stop` and `status` also work in every mode. The container is named `portfolio-mcp`, so a second one cannot run beside it. Its only host folder is `portfolio-content`; its root filesystem is read-only and it has no access to Docker. A second container, `portfolio-preview`, shows previews at `http://127.0.0.1:47833`; it has no credentials or host folders.
+Change it with `pnpm personal-web-publish mode <mode>`. The mode is kept when you update with `pnpm run deploy`. `start`, `stop` and `status` also work in every mode. The container is named `personal-web-publish`, so a second one cannot run beside it. Its only host folder is `portfolio-content`; its root filesystem is read-only and it has no access to Docker. A second container, `personal-web-publish-preview`, shows previews at `http://127.0.0.1:47833`; it has no credentials or host folders.
 
 ## When storage access fails
 
 If the credential expires or the repository is unreachable, the server blocks reading, validation, publishing and new pairings. It never falls back to local copies or queues changes. Agents see a `STORAGE_*` error; their login remains valid.
 
 ```sh
-pnpm portfolio-mcp status       # shows the reason, or when a Cloudflare token expires
-pnpm portfolio-mcp auth login   # renews through cf, or asks for a new GitHub token
+pnpm personal-web-publish status       # shows the reason, or when a Cloudflare token expires
+pnpm personal-web-publish auth login   # renews through cf, or asks for a new GitHub token
 ```
 
 A new credential is saved only after it is verified, and applies without a restart. Connection failures recover without action.

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const endpoint = 'http://127.0.0.1:47831/mcp';
-const name = 'portfolio';
+const name = 'personal-web-publish';
 type Servers = Record<string, { url?: string } | undefined>;
 
 function cli(command: string, args: string[]) {

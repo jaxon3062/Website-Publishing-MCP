@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Failure } from './process.ts';
 
 export const recovery = 'Your MCP login is still valid; do not sign in again. The owner must restore storage access with ' +
-  '`pnpm portfolio-mcp auth login` in the portfolio-mcp folder.';
+  '`pnpm personal-web-publish auth login` in the personal-web-publish folder.';
 
 /** Holds unfinished work. The website never reads it. */
 export const draftsBranch = 'drafts';
@@ -64,10 +64,10 @@ export async function readStorage(stateDir: string): Promise<StorageConfig> {
   let text: string;
   try { text = await readFile(file(stateDir), 'utf8'); } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    throw new Failure('STORAGE_LOCKED', 'Content storage is not set up. The owner must run `pnpm portfolio-mcp init` in the portfolio-mcp folder.');
+    throw new Failure('STORAGE_LOCKED', 'Content storage is not set up. The owner must run `pnpm personal-web-publish init` in the personal-web-publish folder.');
   }
   try { return storageSchema.parse(JSON.parse(text)); } catch {
-    throw new Failure('STORAGE_LOCKED', 'Content storage settings are damaged. The owner must run `pnpm portfolio-mcp init` again.');
+    throw new Failure('STORAGE_LOCKED', 'Content storage settings are damaged. The owner must run `pnpm personal-web-publish init` again.');
   }
 }
 

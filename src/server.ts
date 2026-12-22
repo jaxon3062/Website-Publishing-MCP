@@ -39,7 +39,7 @@ const instructions = [
 const upload = z.string().describe('The upload ID returned when you sent the folder.');
 
 function tools({ publisher, transfers, previews, preview, origin }: Services, label: string, signal: AbortSignal) {
-  const server = new McpServer({ name: 'portfolio', version: '2.0.0' }, { instructions });
+  const server = new McpServer({ name: 'personal-web-publish', title: 'Personal Website Publish MCP', version: '2.0.0' }, { instructions });
   const readOnly = { readOnlyHint: true };
   const staging = { readOnlyHint: false, destructiveHint: false };
   const changing = { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
@@ -237,7 +237,7 @@ if (import.meta.main) {
   const { PREVIEW_DIR: dir, PREVIEW_URL: url } = process.env;
   if (dir) mkdirSync(join(dir, 'site'), { recursive: true });
   endpoint(settings, stateDir, dir && url ? { dir, url } : undefined).listen(port, process.env.CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1', () => {
-    console.log(`Portfolio MCP http://127.0.0.1:${port}/mcp`);
+    console.log(`Personal Website Publish MCP http://127.0.0.1:${port}/mcp`);
     createPublisher(settings).check().then(
       () => console.log('Content storage is available.'),
       error => console.log(`Locked: ${error instanceof Failure ? error.message : 'content storage check failed.'}`),

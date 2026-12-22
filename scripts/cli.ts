@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '..');
 const content = resolve(root, process.env.CONTENT_REPO ?? '../portfolio-content');
 const website = resolve(root, process.env.WEBSITE_DIR ?? '../portfolio-website');
 
-const usage = `Usage: pnpm portfolio-mcp <command>
+const usage = `Usage: pnpm personal-web-publish <command>
 
   init                       Choose storage, startup mode and apps
   auth login                 Renew or replace the storage credential
@@ -90,7 +90,7 @@ function connectArtifacts(repository: Repository, branch: string) {
   retireToken();
   writeState({ ...readState(), artifactsToken });
   console.log(`Read and write access to ${repository.namespace}/${repository.name} confirmed; nothing was published.
-The token lasts 90 days. Renew it with \`pnpm portfolio-mcp auth login\`.`);
+The token lasts 90 days. Renew it with \`pnpm personal-web-publish auth login\`.`);
 }
 
 async function connectStorage(settings: { provider: string; branch: string; remote?: string }) {
@@ -171,7 +171,7 @@ async function init() {
       try { connectApp(app); } catch (error) { console.error((error as Error).message); }
     }
   }
-  console.log(`\nReady: ${endpoint}\nConnect more apps with \`pnpm portfolio-mcp connect\` or \`pair\`.`);
+  console.log(`\nReady: ${endpoint}\nConnect more apps with \`pnpm personal-web-publish connect\` or \`pair\`.`);
 }
 
 async function main([command, argument, ...extra]: string[]) {
