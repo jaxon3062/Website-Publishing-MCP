@@ -23,7 +23,7 @@ Setup asks where to store content, when the server should run and which apps to 
 
 For Cloudflare, setup signs you in with `cf` if needed and lists your repositories. It creates a write token for the chosen repository only, valid for 90 days, and revokes the token it replaces. Your `cf` login never enters the container. If you use several accounts, set `CLOUDFLARE_ACCOUNT_ID`.
 
-Remote repositories must already exist and may be empty. Setup confirms read and write access with a dry run; branch rules can still reject a later push. Credentials are stored in a private Docker volume, readable by anyone who can administer Docker on this computer. Remote publishing uses the validator and preview pages from the committed version of `portfolio-website`. Run `init` again after deploying a website with a changed content contract.
+Remote repositories must already exist and may be empty. Setup confirms read and write access with a dry run; branch rules can still reject a later push. Credentials are stored in a private Docker volume, readable by anyone who can administer Docker on this computer. Remote publishing uses the validator and preview pages from the committed version of `portfolio-website`. After deploying a website with a changed content format, run `pnpm run deploy` here; it moves to the website's current commit.
 
 ## Connect apps
 

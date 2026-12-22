@@ -22,7 +22,7 @@ const usage = `Usage: pnpm portfolio-mcp <command>
   revoke <app>               Disconnect an app
   mode <login|manual|demand> Change how the server starts
   start | stop | status      Control or inspect the server
-  deploy                     Rebuild and restart in the saved mode`;
+  deploy                     Rebuild from the current website commit and restart in the saved mode`;
 
 async function ask(question: string, options: { secret?: boolean; fallback?: string } = {}) {
   if (!process.stdin.isTTY) throw new Error('Run this command in an interactive terminal.');
@@ -205,9 +205,14 @@ async function main([command, argument, ...extra]: string[]) {
       if (!mode) throw new Error(usage);
       return applyMode(mode);
     }
-    case 'deploy':
-      build(readState().websiteRevision);
-      return applyMode(readState().mode);
+    case 'deploy': {
+      // Remote publishing stays pinned to a commit; deploying moves the pin to the website's current one.
+      const websiteRevision = readState().websiteRevision && websiteCommit();
+      build(websiteRevision);
+      writeState({ ...readState(), websiteRevision });
+      applyMode(readState().mode);
+      return console.log(`Entry rules and previews: portfolio-website ${websiteRevision?.slice(0, 7) ?? 'working files'}`);
+    }
     case 'start': case 'stop': run('docker', [command, container]); return;
     case 'status': {
       console.log(`Container: ${status()}\nStartup: ${readState().mode}\nEndpoint: ${endpoint}`);
