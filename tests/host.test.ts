@@ -5,10 +5,11 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { clients, endpoint } from '../scripts/clients.ts';
+import { findRepository, issueToken, listRepositories, signIn } from '../scripts/cloudflare.ts';
 import { composeEnv, launchAgent, readState, writeState } from '../scripts/service.ts';
 import { createWake } from '../scripts/wake.ts';
 
@@ -113,6 +114,52 @@ test('the LaunchAgent is a valid property list for paths with special characters
   writeFileSync(file, launchAgent('/A & B/wake.ts', '/A & B/wake.log', '/usr/bin'));
   const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }));
   assert.deepEqual(plist.ProgramArguments, ['/usr/bin/env', 'node', '/A & B/wake.ts', 'portfolio-mcp', '47831', '47832']);
+});
+
+test('Cloudflare tokens cover one repository, are revoked when rejected and never appear in errors', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'portfolio-cf-'));
+  const { PATH } = process.env;
+  t.after(() => { process.env.PATH = PATH; rmSync(dir, { recursive: true, force: true }); });
+  const remote = 'https://account.artifacts.cloudflare.net/git/default/content.git';
+  const log = join(dir, 'log');
+  writeFileSync(join(dir, 'cf'), `#!${process.execPath}
+const args = process.argv.slice(2);
+const command = args.join(' ');
+require('node:fs').appendFileSync(${JSON.stringify(log)}, command + '\\n');
+const reply = value => console.log(JSON.stringify(value));
+if (command.startsWith('auth whoami')) reply({ authenticated: true, tokenValid: true });
+else if (command.startsWith('artifacts namespaces list')) reply([{ namespace: 'default' }]);
+else if (command.includes('repos list')) reply([
+  { name: 'content', remote: ${JSON.stringify(remote)}, read_only: false },
+  { name: 'mirror', remote: 'https://account.artifacts.cloudflare.net/git/default/mirror.git', read_only: true }]);
+else if (command.includes('repos get content')) reply({ remote: ${JSON.stringify(remote)} });
+else if (command.includes('tokens create') && args.includes('content')) reply({ id: 'token1', plaintext: 'test-secret' });
+else if (command.includes('tokens create')) { reply({ plaintext: 'test-secret' }); process.exit(1); }
+else if (command.includes('tokens revoke')) reply({ id: 'token1' });
+else { reply({ error: { message: 'Repository not found' } }); process.exit(1); }
+`);
+  chmodSync(join(dir, 'cf'), 0o755);
+  process.env.PATH = dir + delimiter + PATH;
+
+  signIn();
+  const repository = { namespace: 'default', name: 'content', remote };
+  assert.deepEqual(listRepositories(), [repository]);
+  assert.deepEqual(findRepository(remote), repository);
+  assert.throws(() => findRepository(remote.replace('account', 'other')), /different account/);
+  assert.throws(() => findRepository(remote.replace('content', 'missing')), /Repository not found/);
+
+  let saved = '';
+  assert.deepEqual(issueToken(repository, token => { saved = token; }), { id: 'token1', namespace: 'default' });
+  assert.equal(saved, 'test-secret');
+  assert.match(readFileSync(log, 'utf8'), /tokens create default --repo content --scope write --ttl 7776000/);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /revoke/);
+  assert.throws(() => issueToken(repository, () => { throw new Error('Cannot write'); }), /Cannot write/);
+  assert.match(readFileSync(log, 'utf8'), /tokens revoke token1 --namespace default --force/);
+  assert.throws(() => issueToken({ ...repository, name: 'broken' }, () => {}),
+    error => !String(error).includes('test-secret') && /Cloudflare CLI/.test(String(error)));
+
+  process.env.PATH = join(dir, 'empty');
+  assert.throws(signIn, /Install the Cloudflare CLI/);
 });
 
 test('omp registration preserves other settings, repeats safely and refuses conflicts', t => {

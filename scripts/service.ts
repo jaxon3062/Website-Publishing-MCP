@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import type { TokenRef } from './cloudflare.ts';
 
 export const modes = ['login', 'manual', 'demand'] as const;
 export type Mode = typeof modes[number];
@@ -12,7 +13,7 @@ const agent = 'com.portfolio-mcp.wake';
 const root = resolve(import.meta.dirname, '..');
 
 /** Host preferences only; credentials stay in the Docker volume. */
-export type HostState = { mode: Mode; websiteRevision?: string };
+export type HostState = { mode: Mode; websiteRevision?: string; artifactsToken?: TokenRef };
 export function readState(file = join(root, '.state/host.json')): HostState {
   if (!existsSync(file)) return { mode: 'login' };
   const state = JSON.parse(readFileSync(file, 'utf8')) as HostState;

@@ -4,7 +4,7 @@ import { ZodError } from 'zod';
 import { issuePairingCode, listClients, revokeClient } from './oauth.ts';
 import { Failure } from './process.ts';
 import { createPublisher } from './publisher.ts';
-import { readStorage, runtime, storageSchema, writeStorage } from './storage.ts';
+import { readStorage, runtime, storageSchema, tokenExpiry, writeStorage } from './storage.ts';
 
 const { stateDir, ...paths } = runtime();
 
@@ -20,9 +20,11 @@ async function main([command, argument]: string[]) {
       const { provider, branch, ...rest } = await readStorage(stateDir);
       return { provider, branch, remote: 'remote' in rest ? rest.remote : undefined };
     }
-    case 'check':
-      await createPublisher({ ...paths, storage: () => readStorage(stateDir) }).check();
-      return {};
+    case 'check': {
+      const storage = await readStorage(stateDir);
+      await createPublisher({ ...paths, storage: async () => storage }).check();
+      return { expires: 'token' in storage ? tokenExpiry(storage.token) : undefined };
+    }
     case 'pair':
       await createPublisher({ ...paths, storage: () => readStorage(stateDir) }).check();
       return { code: issuePairingCode(stateDir, argument ?? '') };

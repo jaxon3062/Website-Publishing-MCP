@@ -6,7 +6,7 @@ Connected apps share the same rights: they can read drafts, publish immediately,
 
 ## Set up
 
-You need Node 24.2+, pnpm 10.24.0, Git, and Docker with Compose and Buildx. Keep `portfolio-website` beside this folder.
+You need Node 24.2+, pnpm 10.24.0, Git, and Docker with Compose and Buildx. Cloudflare storage also needs the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) (`cf`). Keep `portfolio-website` beside this folder.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -18,8 +18,10 @@ Setup asks where to store content, when the server should run and which apps to 
 | Storage | Credential | Updates the website |
 |---|---|---|
 | This computer (Git) | None | Only a local website preview |
-| [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/api/git-protocol/) | Repository write token | Yes |
+| [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/) | Your `cf` login; setup creates the token | Yes |
 | GitHub | [Fine-grained token](https://github.com/settings/personal-access-tokens/new) for one repository, Contents read and write | No |
+
+For Cloudflare, setup signs you in with `cf` if needed and lists your repositories. It creates a write token for the chosen repository only, valid for 90 days, and revokes the token it replaces. Your `cf` login never enters the container. If you use several accounts, set `CLOUDFLARE_ACCOUNT_ID`.
 
 Remote repositories must already exist and may be empty. Setup confirms read and write access with a dry run; branch rules can still reject a later push. Credentials are stored in a private Docker volume, readable by anyone who can administer Docker on this computer. Remote publishing uses the validator from the committed version of `portfolio-website`. Run `init` again after deploying a website with a changed content contract.
 
@@ -50,8 +52,8 @@ Change it with `pnpm portfolio-mcp mode <mode>`. The mode is kept when you updat
 If the credential expires or the repository is unreachable, the server blocks reading, validation, publishing and new pairings. It never falls back to local copies or queues changes. Agents see a `STORAGE_*` error; their login remains valid.
 
 ```sh
-pnpm portfolio-mcp status       # shows the reason
-pnpm portfolio-mcp auth login   # replaces the credential
+pnpm portfolio-mcp status       # shows the reason, or when a Cloudflare token expires
+pnpm portfolio-mcp auth login   # renews through cf, or asks for a new GitHub token
 ```
 
 A new credential is saved only after it is verified, and applies without a restart. Connection failures recover without action.

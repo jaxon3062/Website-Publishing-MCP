@@ -31,11 +31,17 @@ export const storageSchema = z.discriminatedUnion('provider', [
 export type StorageConfig = z.infer<typeof storageSchema>;
 export type Storage = { provider: StorageConfig['provider']; branch: string; remote?: string; token?: string };
 
+/** Artifacts tokens carry their expiry. Milliseconds since the epoch, or undefined if the token does not say. */
+export function tokenExpiry(token = '') {
+  const seconds = /[?&]expires=(\d+)(?:&|$)/.exec(token)?.[1];
+  return seconds ? Number(seconds) * 1000 : undefined;
+}
+
 /** Git environment that sends the credential to exactly this remote. It never appears in argv or Git config files. */
 export function credentials({ provider, remote, token }: Storage): NodeJS.ProcessEnv {
   if (!token) return {};
-  const expires = /[?&]expires=(\d+)(?:&|$)/.exec(token)?.[1];
-  if (expires && Number(expires) <= Date.now() / 1000) {
+  const expires = tokenExpiry(token);
+  if (expires && expires <= Date.now()) {
     throw new Failure('STORAGE_AUTH', `The content repository credential expired. ${recovery}`);
   }
   const authorization = provider === 'github'

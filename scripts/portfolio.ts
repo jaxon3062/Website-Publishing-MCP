@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { availableClients, clients, endpoint } from './clients.ts';
+import { findRepository, issueToken, listRepositories, revoke, signIn, type Repository } from './cloudflare.ts';
 import { admin, applyMode, build, container, modes, readState, run, status, writeState, type Mode } from './service.ts';
 
 const root = resolve(import.meta.dirname, '..');
@@ -14,7 +15,7 @@ const website = resolve(root, process.env.WEBSITE_DIR ?? '../portfolio-website')
 const usage = `Usage: pnpm portfolio-mcp <command>
 
   init                       Choose storage, startup mode and apps
-  auth login                 Replace the storage credential
+  auth login                 Renew or replace the storage credential
   pair <app>                 Print a one-time code for connecting an app
   connect <claude|codex|omp> Register an installed app and sign it in
   clients                    List connected apps
@@ -74,6 +75,24 @@ function websiteCommit() {
   return revision;
 }
 
+/** Once other storage is saved, the previous Cloudflare token has no use. */
+function retireToken() {
+  const { artifactsToken, ...state } = readState();
+  if (!artifactsToken) return;
+  revoke(artifactsToken);
+  writeState(state);
+}
+
+function connectArtifacts(repository: Repository, branch: string) {
+  const artifactsToken = issueToken(repository, token => {
+    admin(['connect-storage'], JSON.stringify({ provider: 'artifacts', branch, remote: repository.remote, token }));
+  });
+  retireToken();
+  writeState({ ...readState(), artifactsToken });
+  console.log(`Read and write access to ${repository.namespace}/${repository.name} confirmed; nothing was published.
+The token lasts 90 days. Renew it with \`pnpm portfolio-mcp auth login\`.`);
+}
+
 async function connectStorage(settings: { provider: string; branch: string; remote?: string }) {
   for (;;) {
     const token = settings.provider === 'local' ? undefined : await ask('Token (hidden)', { secret: true });
@@ -81,6 +100,7 @@ async function connectStorage(settings: { provider: string; branch: string; remo
       admin(['connect-storage'], JSON.stringify({ ...settings, token }));
       console.log(settings.provider === 'local' ? 'Local storage is ready.'
         : 'Read and write access confirmed; nothing was published. Branch rules can still reject a later push.');
+      retireToken();
       return;
     } catch (error) {
       if (settings.provider === 'local') throw error;
@@ -104,25 +124,30 @@ function connectApp(app: string) {
   else if (!client.login()) console.log(`Sign-in did not finish. Retry with: ${client.hint}`);
 }
 
-const guides: Record<string, string> = {
-  github: `
+const githubGuide = `
 Create a fine-grained token at https://github.com/settings/personal-access-tokens/new
   Repository access: only the content repository. Permissions: Contents, read and write.
-GitHub stores your content but does not update the website, which reads Cloudflare Artifacts.`,
-  artifacts: `
-Create a write token for the content repository only:
-  https://developers.cloudflare.com/artifacts/guides/authentication/`,
-};
+GitHub stores your content but does not update the website, which reads Cloudflare Artifacts.`;
+
+async function chooseRepository(): Promise<Repository> {
+  signIn();
+  const repositories = listRepositories();
+  const [first] = repositories;
+  if (!first) throw new Error('This Cloudflare account has no writable Artifacts repository. Create one, then run setup again.');
+  const remote = await choose('Which Artifacts repository?',
+    Object.fromEntries(repositories.map(repo => [repo.remote, `${repo.namespace}/${repo.name}`])), first.remote);
+  return repositories.find(repo => repo.remote === remote)!;
+}
 
 async function init() {
   const provider = await choose<'local' | 'artifacts' | 'github'>('Where should content be stored?', {
     local: 'This computer only (Git)', artifacts: 'Cloudflare Artifacts (the website reads this)', github: 'GitHub repository',
   }, 'local');
+  const repository = provider === 'artifacts' ? await chooseRepository() : undefined;
   let remote: string | undefined;
-  if (provider !== 'local') {
-    console.log('Use an existing repository. It may be empty.');
-    const answer = await ask(provider === 'github' ? 'Repository (owner/name)' : 'Artifacts HTTPS Git URL');
-    remote = provider === 'github' && /^[\w-]+\/[\w.-]+$/.test(answer) ? `https://github.com/${answer.replace(/\.git$/, '')}.git` : answer;
+  if (provider === 'github') {
+    const answer = await ask('Existing repository (owner/name)');
+    remote = /^[\w-]+\/[\w.-]+$/.test(answer) ? `https://github.com/${answer.replace(/\.git$/, '')}.git` : answer;
   }
   const branch = await ask('Branch', { fallback: 'publish' });
   const mode = await choose<Mode>('When should the server run?', {
@@ -133,9 +158,12 @@ async function init() {
   prepareCheckout(branch);
   const websiteRevision = provider === 'local' ? undefined : websiteCommit();
   build(websiteRevision);
-  if (guides[provider]) console.log(guides[provider]);
-  await connectStorage({ provider, branch, remote });
-  writeState({ mode: readState().mode, websiteRevision });
+  if (repository) connectArtifacts(repository, branch);
+  else {
+    if (provider === 'github') console.log(githubGuide);
+    await connectStorage({ provider, branch, remote });
+  }
+  writeState({ ...readState(), websiteRevision });
   applyMode(mode);
 
   for (const app of availableClients()) {
@@ -157,7 +185,12 @@ async function main([command, argument, ...extra]: string[]) {
       if (required() !== 'login') throw new Error(usage);
       const { provider, branch, remote } = admin(['storage']) as { provider: string; branch: string; remote?: string };
       if (provider === 'local') return console.log('Local storage needs no credential. Run `init` to connect a remote.');
-      console.log(`${remote} (${branch})${guides[provider]}`);
+      console.log(`${remote} (${branch})`);
+      if (provider === 'artifacts') {
+        signIn();
+        return connectArtifacts(findRepository(remote!), branch);
+      }
+      console.log(githubGuide);
       return connectStorage({ provider, branch, remote });
     }
     case 'pair': return pair(required());
@@ -176,10 +209,11 @@ async function main([command, argument, ...extra]: string[]) {
       build(readState().websiteRevision);
       return applyMode(readState().mode);
     case 'start': case 'stop': run('docker', [command, container]); return;
-    case 'status':
+    case 'status': {
       console.log(`Container: ${status()}\nStartup: ${readState().mode}\nEndpoint: ${endpoint}`);
-      admin(['check']);
-      return console.log('Content storage: available');
+      const { expires } = admin(['check']) as { expires?: number };
+      return console.log(`Content storage: available${expires ? `; credential expires ${new Date(expires).toLocaleDateString()}` : ''}`);
+    }
     default: throw new Error(usage);
   }
 }
