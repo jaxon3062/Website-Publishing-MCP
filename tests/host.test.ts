@@ -113,7 +113,7 @@ test('the LaunchAgent is a valid property list for paths with special characters
   const file = join(dir, 'agent.plist');
   writeFileSync(file, launchAgent('/A & B/wake.ts', '/A & B/wake.log', '/usr/bin'));
   const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', file], { encoding: 'utf8' }));
-  assert.deepEqual(plist.ProgramArguments, ['/usr/bin/env', 'node', '/A & B/wake.ts', 'portfolio-mcp', '47831', '47832']);
+  assert.deepEqual(plist.ProgramArguments, ['/usr/bin/env', 'node', '/A & B/wake.ts', '47831', '47832', 'portfolio-mcp', 'portfolio-preview']);
 });
 
 test('Cloudflare tokens cover one repository, are revoked when rejected and never appear in errors', t => {

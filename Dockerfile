@@ -10,11 +10,21 @@ WORKDIR /app/portfolio-website
 COPY --from=website package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 
+# The same website source provides the validator and the preview pages.
+FROM base AS site
+RUN npm install --global pnpm@10.24.0 --ignore-scripts
+WORKDIR /site
+COPY --from=website package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY --from=website . .
+RUN ASTRO_TELEMETRY_DISABLED=1 pnpm build
+
 FROM base
 WORKDIR /app/portfolio-mcp
 COPY --from=dependencies /app/ /app/
+COPY --from=site /site/dist/ /app/portfolio-website/dist/
 COPY --from=website scripts/ /app/portfolio-website/scripts/
-COPY --from=website src/lib/contract.ts /app/portfolio-website/src/lib/
+COPY --from=website src/lib/contract.ts src/lib/entry-file.ts src/lib/snapshot.ts /app/portfolio-website/src/lib/
 COPY src/ src/
 ARG HOST_UID=1000
 ARG HOST_GID=1000

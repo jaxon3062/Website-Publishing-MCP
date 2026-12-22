@@ -98,20 +98,20 @@ export function createWake({ backendPort, start, stop, idleMs = 15 * 60_000, sta
 }
 
 if (import.meta.main) {
-  const [container, publicPort, backendPort] = process.argv.slice(2);
-  if (!container || !Number(publicPort) || !Number(backendPort)) throw new Error('Usage: wake.ts <container> <public-port> <backend-port>');
+  const [publicPort, backendPort, ...containers] = process.argv.slice(2);
+  if (!containers.length || !Number(publicPort) || !Number(backendPort)) throw new Error('Usage: wake.ts <public-port> <backend-port> <container>...');
   const run = promisify(execFile);
   const server = createWake({
     backendPort: Number(backendPort),
     async start() {
-      try { await run('docker', ['start', container], { timeout: 20_000 }); } catch {
+      try { await run('docker', ['start', ...containers], { timeout: 20_000 }); } catch {
         // OrbStack may be closed. Starting it does not start unrelated containers without a restart policy.
         await run('orbctl', ['start'], { timeout: 30_000 });
-        await run('docker', ['start', container], { timeout: 20_000 });
+        await run('docker', ['start', ...containers], { timeout: 20_000 });
       }
     },
     // Do not launch Docker just to stop a container that cannot be running.
-    stop: () => run('docker', ['stop', container], { timeout: 30_000 }),
+    stop: () => run('docker', ['stop', ...containers], { timeout: 30_000 }),
   });
   server.listen(Number(publicPort), '127.0.0.1');
 }

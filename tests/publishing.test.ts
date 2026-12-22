@@ -1,41 +1,45 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { endpoint } from '../src/server.ts';
-import { issueOAuthToken, refreshOAuthToken, revokeOAuthToken, startPairing } from './oauth.test.ts';
+import { unpackFiles } from '../src/files.ts';
 import { createPublisher } from '../src/publisher.ts';
+import { endpoint } from '../src/server.ts';
 import { readStorage, storageSchema, writeStorage, type Storage } from '../src/storage.ts';
+import { issueOAuthToken, refreshOAuthToken, revokeOAuthToken, startPairing } from './oauth.test.ts';
 
 const website = resolve(import.meta.dirname, '../../portfolio-website');
-const identity = { section: 'projects', slug: 'test-project' };
-const entry = {
-  status: 'published', card: { title: 'Test', summary: 'An isolated test.' },
-  fields: { type: 'Tool', area: 'Testing' }, blocks: [{ type: 'markdown', text: '## Evidence\n\nA test.' }],
-};
-const create = { ...identity, action: 'create', expectedVersion: null, entry };
+const id = { section: 'projects', slug: 'test-project' };
+const none = { published: null, draft: null };
+const article = (title = 'Test', body = '## Evidence\n\nA test.\n', extra = '') =>
+  `---\ntitle: ${title} # keep this comment\nsummary: An isolated test.\ntype: Tool\narea: Testing\n${extra}---\n${body}`;
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
 }
-
+const tree = (repo: string, ref: string) => git(repo, 'ls-tree', '-r', '--name-only', ref).split('\n').filter(Boolean);
 const local = (remote?: string) => async (): Promise<Storage> => ({ provider: 'local', branch: 'publish', remote });
 
+type Content = Record<string, string | Buffer>;
 async function setup(t: TestContext, push = false) {
   const dir = await mkdtemp(join(tmpdir(), 'portfolio mcp test '));
   const repo = join(dir, 'content');
   const stateDir = join(dir, 'auth');
+  const previewDir = join(dir, 'preview');
   await mkdir(stateDir);
+  await mkdir(previewDir);
   const remote = join(dir, 'remote.git');
   git(dir, 'init', '-q', '-b', 'publish', repo);
   if (push) git(dir, 'init', '-q', '--bare', '-b', 'publish', remote);
-  const server = endpoint({ repo, website, storage: local(push ? remote : undefined) }, stateDir);
+  const server = endpoint({ repo, website, storage: local(push ? remote : undefined) }, stateDir, { dir: previewDir, url: 'http://127.0.0.1:9' });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const clients: Client[] = [];
@@ -56,144 +60,28 @@ async function setup(t: TestContext, push = false) {
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
     async function call(tool: string, args: Record<string, unknown> = {}, error?: string) {
       const result = await client.callTool({ name: tool, arguments: args });
-      const content = result.content as { text: string }[];
-      const text = content[0]!.text;
+      const text = (result.content as { text: string }[])[0]!.text;
       assert.equal(Boolean(result.isError), Boolean(error), `${tool}: ${text.slice(0, 500)}`);
       const data = JSON.parse(text);
       if (error) assert.equal(data.errors[0].code, error, text);
       return data;
     }
-    return { call, headers, client, grant };
+    const upload = async (files: Content, target = id, error?: string) => {
+      const list = Object.entries(files).map(([path, value]) => typeof value === 'string' ? { path, text: value } : { path, base64: value.toString('base64') });
+      return (await call('upload_files', { ...target, files: list }, error)).upload as string;
+    };
+    /** Publishes files as a new or replacement entry. */
+    const publish = async (files: Content, target = id, base: unknown = none) =>
+      call('publish_entry', { ...target, base, upload: await upload(files, target) });
+    return { call, upload, publish, headers, client, grant };
   }
-  return { connect, repo, remote, url, dir, stateDir };
+  return { connect, repo, remote, url, dir, stateDir, previewDir };
 }
 
-test('two workspaces can publish, but a revoked credential stops working immediately', async t => {
-  const { connect, url } = await setup(t);
-  const a = await connect('research');
-  const b = await connect('engineering');
-  assert.equal((await fetch(url)).status, 401);
-  assert.equal((await fetch(url, { headers: { ...a.headers, Origin: 'https://other.invalid' } })).status, 403);
-  const wrong = a.headers.Authorization.slice(0, -1) + (a.headers.Authorization.endsWith('a') ? 'b' : 'a');
-  assert.equal((await fetch(url, { headers: { Authorization: wrong } })).status, 401);
-  const revoked = await revokeOAuthToken(url.origin, a.grant.clientId, a.grant.access_token);
-  assert.equal(revoked.status, 200);
-  assert.equal((await fetch(url, { headers: a.headers })).status, 401);
-  const guide = await b.call('get_guide', { section: 'projects' });
-  assert.deepEqual(guide.sections, ['projects']);
-  assert(guide.style.length && guide.schemas.projects && guide.examples.projects);
-  assert.equal(guide.mcp.plan, 'apply_change');
-});
-
-test('uses the real website guide, validates all five sections and publishes interactive content', async t => {
-  const { connect, repo } = await setup(t);
-  const { call } = await connect('author');
-  const guide = await call('get_guide');
-  for (const section of ['projects', 'research', 'writing', 'playground', 'about']) {
-    const sample = guide.examples[section];
-    const change = { ...create, section, slug: section === 'about' ? 'index' : 'demo', entry: sample };
-    assert.equal((await call('validate_change', change)).valid, true);
-    const saved = await call('apply_change', change);
-    assert.equal(saved.delivery, 'local-only');
-    const page = await call('read_entry', { section, slug: change.slug });
-    assert.equal(page.version, saved.version);
-    assert.deepEqual(page.entry.blocks, sample.blocks);
-    assert.equal(git(repo, 'rev-parse', 'HEAD'), saved.revision);
-  }
-  const app = guide.examples.playground.blocks[0];
-  assert.equal(app.type, 'app');
-  assert(app.js);
-  const list = await call('list_entries');
-  assert.equal(list.entries.length, 5);
-  const bad = { ...entry, blocks: [{ ...app, apiIds: ['not-approved'] }] };
-  await call('apply_change', { ...create, entry: bad }, 'FORBIDDEN');
-  await call('apply_change', { ...create, entry: { ...entry, fields: {} } }, 'INVALID');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), list.revision);
-});
-
-test('concurrent replacements, stale deletes, asset cleanup and dirty checkout protection', async t => {
-  const { connect, repo } = await setup(t);
-  const a = await connect('first');
-  const b = await connect('second');
-  const image = { path: 'images/dot.gif', base64: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' };
-  const illustrated = { ...entry, assets: [image], blocks: [{ type: 'markdown', text: '![dot](assets/images/dot.gif)' }] };
-  const saved = await a.call('apply_change', { ...create, entry: illustrated });
-  await b.call('apply_change', create, 'CONFLICT');
-  const current = await b.call('read_entry', identity);
-  assert.equal(current.entry.assets[0].path, image.path);
-  assert(!('base64' in current.entry.assets[0]));
-  assert.deepEqual((await b.call('read_entry', { ...identity, includeAssetBytes: true })).entry.assets, [image]);
-  const change = { ...create, action: 'update', expectedVersion: current.version };
-  const results = await Promise.all([a, b].map(({ client }, index) => client.callTool({
-    name: 'apply_change', arguments: { ...change, entry: { ...entry, card: { ...entry.card, title: `Title ${index}` } } },
-  })));
-  assert.equal(results.filter(r => r.isError).length, 1);
-  const failure = results.find(r => r.isError)!.content as { text: string }[];
-  assert.equal(JSON.parse(failure[0]!.text).errors[0].code, 'CONFLICT');
-  const changed = await a.call('read_entry', identity);
-  assert.notEqual(changed.version, saved.version);
-  assert.deepEqual(changed.entry.assets, []);
-  const remove = { ...identity, action: 'delete', expectedVersion: saved.version };
-  await b.call('apply_change', remove, 'CONFLICT');
-  await b.call('apply_change', { ...remove, expectedVersion: changed.version });
-  await a.call('read_entry', identity, 'NOT_FOUND');
-  assert.equal(git(repo, 'ls-tree', '-r', 'HEAD'), '');
-  assert.match(git(repo, 'show', `${saved.revision}:projects/test-project/entry.json`), /dot\.gif/);
-  await writeFile(join(repo, 'unrelated'), 'mine');
-  await a.call('apply_change', create, 'CHECKOUT');
-  assert.equal(await readFile(join(repo, 'unrelated'), 'utf8'), 'mine');
-  assert.deepEqual((await a.call('list_entries')).entries, []);
-});
-
-test('pushes to a real Git remote, pulls other authors’ updates and preserves inbound references', async t => {
-  const { connect, repo, remote, dir } = await setup(t, true);
-  const { call } = await connect('engineering');
-  const first = await call('apply_change', create);
-  assert.equal(first.delivery, 'pushed');
-  assert.equal(git(repo, 'log', '-1', '--format=%an'), 'engineering');
-  assert.equal(git(remote, 'rev-parse', 'HEAD'), first.revision);
-  const other = join(dir, 'second checkout');
-  git(dir, 'init', '-q', '-b', 'publish', other);
-  const second = createPublisher({ repo: other, website, storage: local(remote) });
-  await second.query({ op: 'plan', mutation: {
-    section: 'writing', slug: 'note', expectedVersion: null, action: 'create',
-    entry: { ...entry, fields: { category: 'Test', related: ['projects/test-project'] } },
-  } }, 'writer');
-  await call('apply_change', { ...identity, action: 'delete', expectedVersion: first.version }, 'INVALID');
-  assert.equal((await call('list_entries')).entries.length, 2);
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'HEAD'));
-  git(remote, 'config', 'receive.denyDeletes', 'true');
-  git(remote, 'config', 'receive.hideRefs', 'refs/heads/publish');
-  await call('apply_change', { ...create, slug: 'push-fails' }, 'PUSH_FAILED');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'HEAD'));
-});
-
-test('rejects foreign Host and oversized fixed-length and chunked requests', async t => {
-  const { connect, url } = await setup(t);
-  const { headers } = await connect('security');
-  async function post(extra: Record<string, string>, bytes: number) {
-    const req = request(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', ...extra } });
-    const response = once(req, 'response');
-    req.end(Buffer.alloc(bytes, 32));
-    const [res] = await response;
-    res.resume();
-    return res.statusCode;
-  }
-  const size = 16 * 1024 * 1024 + 1;
-  assert.equal(await post({ Host: 'untrusted.invalid' }, 0), 403);
-  assert.equal(await post({ 'Content-Length': String(size) }, 0), 413);
-  assert.equal(await post({ 'Transfer-Encoding': 'chunked' }, size), 413);
-});
-
-// Build manual content snapshots independently of the publisher to exercise recovery.
+// Builds content independently of the publisher, as an owner editing by hand would.
 function snapshot(repo: string) {
   git(repo, 'add', '-f', '-A');
-  const parent = git(repo, 'branch', '--show-current');
-  const head = git(repo, 'branch', '--list', parent);
-  const tree = git(repo, 'write-tree');
-  const oid = git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost',
-    'commit-tree', tree, ...(head ? ['-p', 'HEAD'] : []), '-m', 'Manual content snapshot');
-  git(repo, 'update-ref', 'HEAD', oid);
+  git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-q', '-m', 'Manual content snapshot');
 }
 
 // A real one-pixel GIF with a large comment extension, not a truncated header.
@@ -211,148 +99,314 @@ function gif(bytes: number) {
   }
   image[pos] = 0;
   image[pos + 1] = 0x3b;
-  return image.toString('base64');
+  return image;
 }
 
-test('large ignored image survives publishing, hash-only edits and case-only rename rejection', async t => {
+test('drafts, previews and publishes a folder through the real shell commands, on both branches of both repositories', async t => {
+  const { connect, repo, remote, dir, previewDir } = await setup(t, true);
+  const { call } = await connect('engineering');
+  const workspace = join(dir, 'my project');
+  // Asynchronous, because this process also serves the request.
+  const shell = async (command: string) =>
+    (await promisify(execFile)('bash', ['-c', `set -eo pipefail; ${command}`], { env: { ...process.env, DIR: workspace } })).stdout;
+
+  const fresh = await call('open_entry', id);
+  assert.equal(fresh.from, 'new');
+  await mkdir(join(workspace, 'apps/demo'), { recursive: true });
+  await mkdir(join(workspace, 'assets'));
+  const text = article('First', '## Demo\n\n![dot](assets/dot.gif)\n\n<App name="demo" />\n',
+    'source: { project: engine, commit: abc1234 }\napps:\n  demo: { title: Demo }\n');
+  await writeFile(join(workspace, 'index.md'), text);
+  await writeFile(join(workspace, 'assets/dot.gif'), gif(1_100_000));
+  await writeFile(join(workspace, 'apps/demo/index.html'), '<button>Go</button>\n');
+  await writeFile(join(workspace, '.DS_Store'), 'finder');
+  const sent = JSON.parse(await shell(fresh.transfer.upload));
+  assert.deepEqual(sent.errors, [], JSON.stringify(sent));
+
+  const saved = await call('save_draft', { ...id, upload: sent.upload, base: fresh.base });
+  assert.equal(saved.delivery, 'pushed');
+  assert.equal(git(remote, 'rev-parse', 'drafts'), saved.revision);
+  assert.equal(git(repo, 'rev-parse', 'drafts'), saved.revision);
+  assert.equal(git(remote, 'branch', '--list', 'publish'), '', 'a draft must not touch the published branch');
+  assert(!existsSync(join(repo, 'projects')));
+
+  const shown = await call('preview_entry', id);
+  assert.equal(shown.url, 'http://127.0.0.1:9/projects/test-project/');
+  assert.equal(await readFile(join(previewDir, 'site/projects/test-project/index.md'), 'utf8'), text);
+
+  const live = await call('publish_entry', { ...id, base: saved.base });
+  assert.equal(live.draft, 'cleared');
+  assert.equal(git(repo, 'log', '-1', '--format=%an', 'publish'), 'engineering');
+  for (const place of [repo, remote]) {
+    assert.deepEqual(tree(place, 'publish'), ['apps/demo/index.html', 'assets/dot.gif', 'index.md'].map(file => `projects/test-project/${file}`));
+    assert.deepEqual(tree(place, 'drafts'), []);
+  }
+  assert.equal(git(repo, 'cat-file', '-s', 'publish:projects/test-project/assets/dot.gif'), '1100000');
+
+  await rm(workspace, { recursive: true });
+  const again = await call('open_entry', id);
+  assert.equal(again.from, 'published');
+  assert.deepEqual(again.base, live.base);
+  await shell(again.transfer.download);
+  assert.equal(await readFile(join(workspace, 'index.md'), 'utf8'), text, 'formatting and comments survive');
+  assert(gif(1_100_000).equals(await readFile(join(workspace, 'assets/dot.gif'))));
+});
+
+test('publishing one draft leaves the live entry up while revising and never releases other drafts', async t => {
+  const { connect, repo } = await setup(t);
+  const { call, upload, publish } = await connect('author');
+  const live = await publish({ 'index.md': article('Live') });
+  const other = { section: 'projects', slug: 'secret' };
+  await call('save_draft', { ...other, upload: await upload({ 'index.md': article('Secret') }, other), base: none });
+  const draft = await call('save_draft', { ...id, upload: await upload({ 'index.md': article('Revised') }), base: live.base });
+  assert.match(git(repo, 'show', 'publish:projects/test-project/index.md'), /title: Live/);
+  const { entries } = await call('list_entries');
+  assert.deepEqual(entries.map((e: { slug: string; published: { card: { title: string } } | null; draft: { card: { title: string } } | null }) =>
+    [e.slug, e.published?.card.title, e.draft?.card.title]).sort(), [['secret', undefined, 'Secret'], ['test-project', 'Live', 'Revised']]);
+  await call('publish_entry', { ...id, base: draft.base });
+  assert.deepEqual(tree(repo, 'publish'), ['projects/test-project/index.md']);
+  assert.deepEqual(tree(repo, 'drafts'), ['projects/secret/index.md']);
+  assert.match(git(repo, 'show', 'publish:projects/test-project/index.md'), /title: Revised/);
+});
+
+test('refuses stale work: concurrent publishes, concurrent drafts, and a draft older than the live entry', async t => {
+  const { connect, repo } = await setup(t);
+  const a = await connect('first');
+  const b = await connect('second');
+  const first = await a.publish({ 'index.md': article('One') });
+  const uploads = [await a.upload({ 'index.md': article('A') }), await b.upload({ 'index.md': article('B') })];
+  const draft = await a.call('save_draft', { ...id, upload: uploads[0], base: first.base });
+  await b.call('save_draft', { ...id, upload: uploads[1], base: first.base }, 'CONFLICT');
+  await b.call('publish_entry', { ...id, upload: uploads[1], base: first.base }, 'CONFLICT');
+
+  // The live entry changes outside the draft, for example by hand.
+  await writeFile(join(repo, 'projects/test-project/index.md'), article('Corrected live'));
+  snapshot(repo);
+  const stale = await a.call('open_entry', id);
+  assert.equal(stale.from, 'draft');
+  assert.equal(stale.outdated, true);
+  assert.deepEqual(stale.base, draft.base, 'opening a draft must not claim its author saw the newer live version');
+  await a.call('publish_entry', { ...id, base: stale.base }, 'CONFLICT');
+  const current = await a.call('open_entry', { ...id, from: 'published' });
+  assert.match(current.text, /Corrected live/);
+  const merged = await a.upload({ 'index.md': article('Merged') });
+  assert.equal((await a.call('publish_entry', { ...id, upload: merged, base: current.base })).draft, 'cleared');
+
+  const base = (await a.call('open_entry', id)).base;
+  const results = await Promise.all([a, b].map(async ({ client, upload }, index) => client.callTool({
+    name: 'publish_entry', arguments: { ...id, base, upload: await upload({ 'index.md': article(`Title ${index}`) }) },
+  })));
+  assert.equal(results.filter(result => result.isError).length, 1);
+});
+
+test('deletes and discards only the version you opened, and protects entries that others link to', async t => {
+  const { connect, repo } = await setup(t);
+  const { call, upload, publish } = await connect('author');
+  const live = await publish({ 'index.md': article() });
+  const note = { section: 'writing', slug: 'note' };
+  const linked = await publish({ 'index.md': '---\ntitle: Note\nsummary: Linked.\ncategory: Test\nrelated: [projects/test-project]\n---\nText.\n' }, note);
+  await call('delete_entry', { ...id, from: 'published', base: live.base }, 'RELATED');
+  await call('delete_entry', { ...note, from: 'published', base: linked.base });
+  await call('delete_entry', { ...id, from: 'published', base: { published: 'a'.repeat(40), draft: null } }, 'CONFLICT');
+  const draft = await call('save_draft', { ...id, upload: await upload({ 'index.md': article('Draft') }), base: live.base });
+  await call('delete_entry', { ...id, from: 'draft', base: live.base }, 'CONFLICT');
+  await call('delete_entry', { ...id, from: 'draft', base: draft.base });
+  assert.deepEqual(tree(repo, 'publish'), ['projects/test-project/index.md']);
+  await call('delete_entry', { ...id, from: 'published', base: live.base });
+  assert.deepEqual(tree(repo, 'publish'), []);
+  assert.equal((await call('open_entry', id)).from, 'new');
+  assert.match(git(repo, 'show', `${live.revision}:projects/test-project/index.md`), /title: Test/, 'history keeps deleted work');
+});
+
+test('unfinished drafts can be saved with problems, which then block publishing', async t => {
+  const { connect, repo } = await setup(t);
+  const { call, upload } = await connect('author');
+  const broken = await upload({ 'index.md': article('WIP', '![later](assets/later.png)\n') });
+  const draft = await call('save_draft', { ...id, upload: broken, base: none });
+  assert(draft.errors.length);
+  await call('publish_entry', { ...id, base: draft.base }, 'INVALID');
+  await call('publish_entry', { ...id, base: draft.base, upload: broken }, 'INVALID');
+  assert.equal(git(repo, 'branch', '--list', 'publish'), '');
+});
+
+test('publishes every website example, including interactive ones, in all five sections', async t => {
+  const { connect, repo } = await setup(t);
+  const { call, publish } = await connect('author');
+  const guide = await call('get_guide');
+  assert.deepEqual([...guide.sections].sort(), ['about', 'playground', 'projects', 'research', 'writing']);
+  for (const section of guide.sections) {
+    const files: Content = Object.fromEntries(guide.examples[section].map((file: { path: string; text: string }) => [file.path, file.text]));
+    const target = { section, slug: section === 'about' ? 'index' : 'demo' };
+    const saved = await publish(files, target);
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), saved.revision);
+    assert.equal((await call('open_entry', target)).text, files['index.md']);
+  }
+  assert(tree(repo, 'publish').some(path => path.endsWith('/index.html')));
+});
+
+test('links and uploads are limited to one entry and one app, and archives cannot escape the folder', async t => {
+  const { connect, url, dir, repo } = await setup(t);
+  const a = await connect('first');
+  const b = await connect('second');
+  const staged = await a.upload({ 'index.md': article() });
+  await b.call('publish_entry', { ...id, upload: staged, base: none }, 'NOT_FOUND');
+  await a.call('publish_entry', { ...id, slug: 'other', upload: staged, base: none }, 'INVALID');
+  assert.equal((await fetch(new URL('/transfer/unknown', url))).status, 404);
+
+  const link = /'(http[^']+)'/.exec((await a.call('open_entry', id)).transfer.upload)![1]!;
+  assert.equal((await fetch(link, { method: 'POST', headers: { Origin: 'https://other.invalid' }, body: 'x' })).status, 403);
+  assert.equal((await fetch(link, { method: 'POST', body: 'not an archive' })).status, 422);
+  await writeFile(join(dir, 'outside'), 'x');
+  await mkdir(join(dir, 'evil'));
+  await symlink('/etc/passwd', join(dir, 'evil/index.md'));
+  const archive = (...args: string[]) => execFileSync('tar', ['-czPf', '-', ...args], { cwd: join(dir, 'evil') });
+  for (const body of [archive('../outside'), archive(join(dir, 'outside')), archive('index.md')]) {
+    await assert.rejects(unpackFiles(body), { name: 'Error' });
+    const reply = await fetch(link, { method: 'POST', body: new Uint8Array(body) });
+    assert.equal(reply.status, 422);
+    assert(!(await reply.text()).includes('root:'));
+  }
+  for (const path of ['../up.md', '/abs.md', 'a/.git/config', 'a\\b', 'a//b']) await a.upload({ 'index.md': article(), [path]: 'x' }, id, 'INVALID');
+  await a.upload({ 'index.md': article(), 'assets/A.gif': gif(100), 'assets/a.gif': gif(100) }, id, 'INVALID');
+  await a.upload({ 'index.md': article(), 'assets/x': 'file', 'assets/x/y/z.gif': gif(100) }, id, 'INVALID');
+  assert.equal(git(repo, 'for-each-ref'), '');
+});
+
+test('rejects oversized folders, decompression bombs and requests', async t => {
+  const { connect, url } = await setup(t);
+  const { call, headers, upload } = await connect('limits');
+  const link = /'(http[^']+)'/.exec((await call('open_entry', id)).transfer.upload)![1]!;
+  const bomb = execFileSync('bash', ['-c', 'head -c 20000000 /dev/zero | gzip']);
+  const reply = await fetch(link, { method: 'POST', body: new Uint8Array(bomb) });
+  assert.equal((await reply.json()).errors[0].code, 'LIMIT');
+  const big = await upload({ 'index.md': article(), ...Object.fromEntries([1, 2, 3].map(n => [`assets/${n}.gif`, gif(3_300_000)])) });
+  assert.equal((await call('publish_entry', { ...id, upload: big, base: none }, 'LIMIT')).errors.length > 0, true);
+
+  async function post(extra: Record<string, string>, bytes: number, target: URL | string = url) {
+    const req = request(target, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', ...extra } });
+    const response = once(req, 'response');
+    req.end(Buffer.alloc(bytes, 32));
+    const [res] = await response;
+    res.resume();
+    return res.statusCode;
+  }
+  const size = 16 * 1024 * 1024 + 1;
+  assert.equal(await post({ Host: 'untrusted.invalid' }, 0), 403);
+  assert.equal(await post({ 'Content-Length': String(size) }, 0), 413);
+  assert.equal(await post({ 'Transfer-Encoding': 'chunked' }, size), 413);
+  assert.equal(await post({ 'Transfer-Encoding': 'chunked' }, size, link), 413);
+});
+
+test('two apps can work at once, but a revoked login stops working immediately', async t => {
+  const { connect, url } = await setup(t);
+  const a = await connect('research');
+  const b = await connect('engineering');
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { headers: { ...a.headers, Origin: 'https://other.invalid' } })).status, 403);
+  assert.equal((await revokeOAuthToken(url.origin, a.grant.clientId, a.grant.access_token)).status, 200);
+  assert.equal((await fetch(url, { headers: a.headers })).status, 401);
+  assert.deepEqual((await b.call('get_guide', { section: 'projects' })).sections, ['projects']);
+});
+
+test('Git settings and unrelated files never change content bytes or block writes; unsaved edits do', async t => {
   const { repo, connect } = await setup(t);
   await writeFile(join(repo, '.gitignore'), '*.gif\n');
-  snapshot(repo);
-  git(repo, 'config', 'core.ignorecase', 'true');
-  const { call } = await connect('assets');
-  const image = { path: 'Dot.gif', base64: gif(1100000) };
-  const illustrated = { ...entry, assets: [image] };
-  const first = await call('apply_change', { ...create, entry: illustrated });
-  const read = await call('read_entry', identity);
-  assert.equal(read.version, first.version);
-  assert.equal(read.entry.assets[0].size, 1100000);
-  assert.equal(read.entry.assets[0].sha256.length, 64);
-  const update = { ...create, action: 'update', expectedVersion: read.version };
-  await call('apply_change', { ...update, entry: { ...entry, assets: [{ ...image, path: 'dot.gif' }] } }, 'INVALID');
-  const edited = { ...read.entry, card: { ...entry.card, title: 'Revised' } };
-  const next = await call('apply_change', { ...update, entry: edited });
-  assert.notEqual(next.version, first.version);
-  assert.equal(git(repo, 'cat-file', '-s', 'HEAD:projects/test-project/assets/Dot.gif'), '1100000');
-  const actual = await call('read_entry', { ...identity, includeAssetBytes: true });
-  assert.deepEqual(actual.entry.assets, [image]);
-});
-
-test('a bad entry is discoverable and repairable without hiding valid content', async t => {
-  const { repo, connect } = await setup(t);
-  const { call } = await connect('repair');
-  await call('apply_change', create);
-  const broken = join(repo, 'writing', 'broken');
-  await mkdir(broken, { recursive: true });
-  await writeFile(join(broken, 'entry.json'), '{not JSON');
-  snapshot(repo);
-  const { entries } = await call('list_entries');
-  const bad = entries.find((item: { slug: string }) => item.slug === 'broken');
-  assert(bad.errors.length);
-  assert.deepEqual((await call('read_entry', identity)).entry.card, entry.card);
-  const read = await call('read_entry', { section: 'writing', slug: 'broken' });
-  assert.equal(read.version, bad.version);
-  await call('apply_change', { action: 'delete', section: 'writing', slug: 'broken', expectedVersion: bad.version });
-  assert.deepEqual((await call('list_entries')).entries.map((e: { slug: string }) => e.slug), [identity.slug]);
-});
-
-test('aggregate snapshot budget includes drafts; oversized writes leave the head intact', async t => {
-  const { repo, connect } = await setup(t);
-  const { call } = await connect('budget');
-  const bytes = gif(3300000);
-  const draft = { ...entry, status: 'draft', assets: [{ path: 'one.gif', base64: bytes }, { path: 'two.gif', base64: bytes }] };
-  const first = await call('apply_change', { ...create, entry: draft });
-  await call('apply_change', { ...create, slug: 'second', entry: draft }, 'LIMIT');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), first.revision);
-});
-
-test('OS metadata and unrelated executables do not block writes; content symlinks are refused', async t => {
-  const { repo, connect } = await setup(t);
-  const { call } = await connect('modes');
   await writeFile(join(repo, 'ci.sh'), '#!/bin/sh\n', { mode: 0o755 });
   snapshot(repo);
+  await writeFile(join(repo, '.git/info/attributes'), '* text eol=crlf\n*.gif text\n');
   await writeFile(join(repo, '.DS_Store'), 'finder');
-  await call('apply_change', create);
-  assert.equal(await readFile(join(repo, '.DS_Store'), 'utf8'), 'finder');
-  await symlink('../../ci.sh', join(repo, 'projects', 'test-project', 'unsafe'));
+  const { publish, call, upload } = await connect('bytes');
+  const image = gif(100);
+  image.write('\r\n', 45);
+  const text = article('Mixed', 'One\r\nTwo\n');
+  await publish({ 'index.md': text, 'assets/dot.gif': image });
+  const stored = (path: string) => execFileSync('git', ['cat-file', 'blob', `HEAD:projects/test-project/${path}`], { cwd: repo });
+  assert.equal(stored('index.md').toString(), text);
+  assert(stored('assets/dot.gif').equals(image));
+  assert.equal(git(repo, 'ls-tree', 'HEAD', 'ci.sh').slice(0, 6), '100755');
+
+  await rm(join(repo, '.git/info/attributes'));
+  git(repo, 'reset', '-q', '--hard');
+  await appendFile(join(repo, 'ci.sh'), 'mine\n');
+  const { base } = await call('open_entry', id);
+  const next = await upload({ 'index.md': article('Next') });
+  await call('publish_entry', { ...id, upload: next, base }, 'CHECKOUT');
+  assert.match(await readFile(join(repo, 'ci.sh'), 'utf8'), /mine/);
+  assert.equal((await call('save_draft', { ...id, upload: next, base })).delivery, 'local-only', 'drafts do not touch the folder');
+});
+
+test('one broken entry is reported and repairable without hiding the others; symlinks are refused', async t => {
+  const { repo, connect } = await setup(t);
+  const { call, publish } = await connect('repair');
+  await publish({ 'index.md': article() });
+  await mkdir(join(repo, 'writing/broken'), { recursive: true });
+  await writeFile(join(repo, 'writing/broken/index.md'), '---\ntitle: [oops\n---\nText\n');
+  snapshot(repo);
+  const { entries } = await call('list_entries');
+  assert(entries.find((entry: { slug: string }) => entry.slug === 'broken').published.errors.length);
+  const other = await publish({ 'index.md': article() }, { section: 'projects', slug: 'unrelated' });
+  assert.match(JSON.stringify(other.warnings), /writing\/broken/, 'the owner must learn that nothing new can go live');
+  const broken = { section: 'writing', slug: 'broken' };
+  const { base, text } = await call('open_entry', broken);
+  assert.match(text, /oops/);
+  await publish({ 'index.md': '---\ntitle: Fixed\nsummary: Works.\ncategory: Test\n---\nText\n' }, broken, base);
+  await symlink('../../ci.sh', join(repo, 'projects/test-project/unsafe'));
   snapshot(repo);
   await call('list_entries', {}, 'CHECKOUT');
 });
 
-test('malformed website plans cannot escape entry paths or write Git metadata', async t => {
-  const { repo, dir } = await setup(t);
-  const scripts = join(dir, 'scripts');
-  await mkdir(scripts);
-  const publisher = createPublisher({ repo, website: dir, storage: local() });
-  for (const path of ['projects/test-project/../other', 'projects/test-project/.git/config', '../outside']) {
-    const reply = { v: 1, ok: true, data: { baseVersion: null, puts: [{ path, base64: 'YQ==' }], deletes: [] } };
-    await writeFile(join(scripts, 'content-contract.mjs'), `process.stdin.resume();console.log(${JSON.stringify(JSON.stringify(reply))})`);
-    await assert.rejects(publisher.query({ op: 'plan', mutation: { ...create, action: 'create' } }, 'owner'),
-      /Unexpected path in the content entry/);
-  }
-  assert.equal(git(repo, 'branch', '--list'), '');
-});
-
-test('validation refuses missing asset links and overlong filenames before writing', async t => {
-  const { connect } = await setup(t);
-  const { call } = await connect('paths');
-  const missing = { ...entry, blocks: [{ type: 'markdown', text: '[missing](assets/none.png)' }] };
-  await call('validate_change', { ...create, entry: missing }, 'INVALID');
-  const tooLong = { ...entry, assets: [{ path: 'x'.repeat(252) + '.gif', base64: gif(100) }] };
-  await call('validate_change', { ...create, entry: tooLong }, 'LIMIT');
-  assert.deepEqual((await call('list_entries')).entries, []);
-});
-
-test('an index attribute that rewrites image bytes fails before advancing the branch', async t => {
-  const { repo, connect } = await setup(t);
-  const { call } = await connect('attributes');
-  await writeFile(join(repo, '.git', 'info', 'attributes'), '*.gif text\n');
-  await writeFile(join(repo, 'marker'), 'Initial state\n');
-  snapshot(repo);
-  const original = git(repo, 'rev-parse', 'HEAD');
-  const bytes = Buffer.from(gif(100), 'base64');
-  bytes.write('\r\n', 45);
-  const assets = [{ path: 'image.gif', base64: bytes.toString('base64') }];
-  await call('apply_change', { ...create, entry: { ...entry, assets } }, 'CONTRACT');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), original);
-});
-
 const failsWith = (code: string) => (error: { errors?: { code: string }[] }) => error.errors?.[0]?.code === code;
+const files = new Map([['index.md', Buffer.from(article())]]);
 
 test('missing, damaged, unpinned and expired storage settings lock every content operation', async t => {
   const { repo, stateDir } = await setup(t);
   const storage = () => readStorage(stateDir);
   const publisher = createPublisher({ repo, website, storage, websiteRevision: 'a'.repeat(40) });
-  await assert.rejects(publisher.query({ op: 'list' }, 'owner'), failsWith('STORAGE_LOCKED'));
+  await assert.rejects(publisher.list(), failsWith('STORAGE_LOCKED'));
   await writeFile(join(stateDir, 'storage.json'), '{"provider":"local"');
-  await assert.rejects(publisher.query({ op: 'list' }, 'owner'), failsWith('STORAGE_LOCKED'));
+  await assert.rejects(publisher.list(), failsWith('STORAGE_LOCKED'));
   await writeStorage(stateDir, {
     provider: 'artifacts', branch: 'publish', remote: 'https://example.artifacts.cloudflare.net/git/test/test.git', token: 'test-only?expires=1',
   });
-  await assert.rejects(publisher.query({ op: 'list' }, 'owner'), failsWith('STORAGE_AUTH'));
+  await assert.rejects(publisher.list(), failsWith('STORAGE_AUTH'));
   await assert.rejects(createPublisher({ repo, website, storage }).check(), failsWith('STORAGE_LOCKED'));
   await writeStorage(stateDir, { provider: 'local', branch: 'publish' });
-  assert.deepEqual((await publisher.query({ op: 'list' }, 'owner')).entries, []);
+  assert.deepEqual((await publisher.list()).entries, []);
 });
 
-test('losing the remote blocks drafts, validation, writes and pairing, but not the guide or existing login', async t => {
+test('losing the remote blocks drafts, previews, writes and pairing, but not the guide or existing login', async t => {
   const { connect, repo, remote, dir, url, stateDir } = await setup(t, true);
-  const { call, grant } = await connect('app');
-  const draft = await call('apply_change', { ...create, entry: { ...entry, status: 'draft' } });
+  const { call, grant, upload } = await connect('app');
+  const staged = await upload({ 'index.md': article() });
+  const draft = await call('save_draft', { ...id, upload: staged, base: none });
   await rename(remote, join(dir, 'offline.git'));
   await call('list_entries', {}, 'STORAGE_UNAVAILABLE');
-  await call('read_entry', identity, 'STORAGE_UNAVAILABLE');
-  await call('validate_change', { ...create, slug: 'other' }, 'STORAGE_UNAVAILABLE');
-  await call('apply_change', { ...create, slug: 'other' }, 'STORAGE_UNAVAILABLE');
-  assert.equal(git(repo, 'rev-parse', 'HEAD'), draft.revision);
+  await call('open_entry', id, 'STORAGE_UNAVAILABLE');
+  await call('preview_entry', { ...id, upload: staged }, 'STORAGE_UNAVAILABLE');
+  await call('save_draft', { ...id, upload: staged, base: draft.base }, 'STORAGE_UNAVAILABLE');
+  await call('publish_entry', { ...id, upload: staged, base: draft.base }, 'STORAGE_UNAVAILABLE');
+  assert.equal(git(repo, 'rev-parse', 'drafts'), draft.revision);
   assert((await call('get_guide')).sections.length);
   assert.equal((await startPairing(url.origin)).page.status, 503);
   assert.equal((await refreshOAuthToken(url.origin, grant.clientId, grant.refresh_token)).status, 200);
   await rename(join(dir, 'offline.git'), remote);
-  assert.equal((await call('read_entry', identity)).version, draft.version);
+  assert.deepEqual((await call('open_entry', id)).base, draft.base);
   await issueOAuthToken(url.origin, stateDir, 'second');
 });
 
-test('setup proves access without publishing and refuses to upload or discard local history', async t => {
+test('a rejected push leaves both local branches where they were', async t => {
+  const { connect, repo, remote } = await setup(t, true);
+  const { call, publish, upload } = await connect('app');
+  const live = await publish({ 'index.md': article() });
+  git(remote, 'config', 'receive.hideRefs', 'refs/heads');
+  const next = await upload({ 'index.md': article('Next') });
+  await call('publish_entry', { ...id, upload: next, base: live.base }, 'PUSH_FAILED');
+  await call('save_draft', { ...id, upload: next, base: live.base }, 'PUSH_FAILED');
+  assert.equal(git(repo, 'rev-parse', 'publish'), live.revision);
+  assert.equal(git(repo, 'branch', '--list', 'drafts'), '');
+});
+
+test('setup proves access without publishing and refuses to upload or discard local history on either branch', async t => {
   const { repo, remote, dir } = await setup(t, true);
   const publisher = createPublisher({ repo, website, storage: local(remote) });
   await publisher.verify();
@@ -360,11 +414,15 @@ test('setup proves access without publishing and refuses to upload or discard lo
   await writeFile(join(repo, 'note.txt'), 'local only');
   snapshot(repo);
   await assert.rejects(publisher.verify(), failsWith('DIVERGED'));
-  assert.equal(git(remote, 'for-each-ref'), '');
   git(repo, 'push', '-q', remote, 'publish');
   await publisher.verify();
+  git(repo, 'branch', 'drafts');
+  await assert.rejects(publisher.verify(), failsWith('DIVERGED'));
+  await assert.rejects(publisher.saveDraft(id, files, none, 'owner'), failsWith('DIVERGED'));
+  git(repo, 'push', '-q', remote, 'drafts');
+  await publisher.verify();
   await assert.rejects(createPublisher({ repo, website, storage: local(join(dir, 'absent.git')) }).verify(), failsWith('STORAGE_UNAVAILABLE'));
-  git(repo, 'checkout', '-q', '-b', 'other');
+  git(repo, 'checkout', '-q', 'drafts');
   await assert.rejects(publisher.verify(), failsWith('CHECKOUT'));
 });
 
@@ -374,22 +432,23 @@ test('storage settings accept only scoped credentials and credential-free reposi
   for (const change of [
     { token: 'gho_broad' }, { token: undefined }, { remote: 'https://user:secret@github.com/owner/content.git' },
     { remote: 'https://github.com.evil.example/owner/content.git' }, { remote: 'http://github.com/owner/content.git' },
-    { branch: '--force' }, { branch: '../main' }, { provider: 'local' },
+    { branch: '--force' }, { branch: '../main' }, { branch: 'drafts' }, { provider: 'local' },
   ]) assert(!storageSchema.safeParse({ ...github, ...change }).success, JSON.stringify(change));
 });
 
-test('separate publishers replan unrelated concurrent remote writes and honor queued cancellation', async t => {
+test('separate servers retry unrelated concurrent writes and honor queued cancellation', async t => {
   const { repo, remote, dir } = await setup(t, true);
   const other = join(dir, 'second');
   git(dir, 'init', '-q', '-b', 'publish', other);
   const one = createPublisher({ repo, storage: local(remote), website });
   const two = createPublisher({ repo: other, storage: local(remote), website });
-  const a = one.query({ op: 'plan', mutation: { ...create, action: 'create' } }, 'one');
-  const b = two.query({ op: 'plan', mutation: { ...create, action: 'create', slug: 'other' } }, 'two');
   const abort = new AbortController();
-  const cancelled = one.query({ op: 'plan', mutation: { ...create, action: 'create', slug: 'cancelled' } }, 'one', abort.signal);
+  const a = one.publish(id, files, none, 'one');
+  const b = two.publish({ ...id, slug: 'other' }, files, none, 'two');
+  const cancelled = one.publish({ ...id, slug: 'cancelled' }, files, none, 'one', abort.signal);
   abort.abort();
-  await Promise.all([a, b, assert.rejects(cancelled, /cancel|abort/i)]);
-  assert.equal(git(remote, 'rev-list', '--count', 'HEAD'), '2');
-  assert.equal(git(remote, 'ls-tree', '-r', '--name-only', 'HEAD'), 'projects/other/entry.json\nprojects/test-project/entry.json');
+  await Promise.all([a, b, assert.rejects(cancelled, failsWith('CANCELLED'))]);
+  assert.deepEqual(tree(remote, 'publish'), ['projects/other/index.md', 'projects/test-project/index.md']);
+  await Promise.all([one.saveDraft({ ...id, slug: 'x' }, files, none, 'one'), two.saveDraft({ ...id, slug: 'y' }, files, none, 'two')]);
+  assert.deepEqual(tree(remote, 'drafts'), ['projects/x/index.md', 'projects/y/index.md']);
 });

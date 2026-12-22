@@ -7,6 +7,7 @@ import type { TokenRef } from './cloudflare.ts';
 export const modes = ['login', 'manual', 'demand'] as const;
 export type Mode = typeof modes[number];
 export const container = 'portfolio-mcp';
+const previewContainer = 'portfolio-preview';
 export const publicPort = 47831;
 const backendPort = 47832;
 const agent = 'com.portfolio-mcp.wake';
@@ -71,7 +72,7 @@ export function launchAgent(helper: string, log: string, path: string) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${agent}</string>
-<key>ProgramArguments</key><array>${strings(['/usr/bin/env', 'node', helper, container, String(publicPort), String(backendPort)])}</array>
+<key>ProgramArguments</key><array>${strings(['/usr/bin/env', 'node', helper, String(publicPort), String(backendPort), container, previewContainer])}</array>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>${escape(path)}</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ProcessType</key><string>Background</string>
 <key>StandardErrorPath</key><string>${escape(log)}</string>
@@ -106,11 +107,11 @@ function installHelper() {
   }
 }
 
-/** The fixed container name makes a second server impossible; every mode recreates that one container. */
+/** Fixed container names make a second server impossible; every mode recreates the same two containers. */
 export function applyMode(mode: Mode) {
   if (mode === 'demand' && process.platform !== 'darwin') throw new Error('On-demand mode is available on macOS only.');
   removeHelper();
-  run('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '45', 'publisher'], { env: composeEnv(mode) });
+  run('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '45', 'publisher', 'preview'], { env: composeEnv(mode) });
   if (mode === 'demand') installHelper();
   writeState({ ...readState(), mode });
 }

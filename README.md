@@ -2,7 +2,7 @@
 
 A local MCP server that lets your coding agents publish to your portfolio. One container serves every session on this computer at `http://127.0.0.1:47831/mcp` (use this address exactly, not `localhost`).
 
-Connected apps share the same rights: they can read drafts, publish immediately, replace content and delete entries. Connect only apps you trust. The browser sandbox for interactive content does not guarantee that a page makes no outside connections.
+Connected apps share the same rights: they can read drafts, publish, replace content and delete entries. The server cannot tell whether you or the agent decided to publish, so keep your app's approval prompt on for `publish_entry` and `delete_entry`. Connect only apps you trust. The browser sandbox for interactive content does not guarantee that a page makes no outside connections.
 
 ## Set up
 
@@ -23,7 +23,7 @@ Setup asks where to store content, when the server should run and which apps to 
 
 For Cloudflare, setup signs you in with `cf` if needed and lists your repositories. It creates a write token for the chosen repository only, valid for 90 days, and revokes the token it replaces. Your `cf` login never enters the container. If you use several accounts, set `CLOUDFLARE_ACCOUNT_ID`.
 
-Remote repositories must already exist and may be empty. Setup confirms read and write access with a dry run; branch rules can still reject a later push. Credentials are stored in a private Docker volume, readable by anyone who can administer Docker on this computer. Remote publishing uses the validator from the committed version of `portfolio-website`. Run `init` again after deploying a website with a changed content contract.
+Remote repositories must already exist and may be empty. Setup confirms read and write access with a dry run; branch rules can still reject a later push. Credentials are stored in a private Docker volume, readable by anyone who can administer Docker on this computer. Remote publishing uses the validator and preview pages from the committed version of `portfolio-website`. Run `init` again after deploying a website with a changed content contract.
 
 ## Connect apps
 
@@ -45,7 +45,7 @@ For any other app, add the address above as an HTTP server, run `pnpm portfolio-
 | `manual` | Runs after `start`, until `stop` or a Docker restart. |
 | `demand` (macOS) | A small login helper starts the server on the first request and stops it after 15 idle minutes. The first connection can take longer. |
 
-Change it with `pnpm portfolio-mcp mode <mode>`. The mode is kept when you update with `pnpm run deploy`. `start`, `stop` and `status` also work in every mode. The container is named `portfolio-mcp`, so a second one cannot run beside it. Its only host folder is `portfolio-content`; its root filesystem is read-only and it has no access to Docker.
+Change it with `pnpm portfolio-mcp mode <mode>`. The mode is kept when you update with `pnpm run deploy`. `start`, `stop` and `status` also work in every mode. The container is named `portfolio-mcp`, so a second one cannot run beside it. Its only host folder is `portfolio-content`; its root filesystem is read-only and it has no access to Docker. A second container, `portfolio-preview`, shows previews at `http://127.0.0.1:47833`; it has no credentials or host folders.
 
 ## When storage access fails
 
@@ -60,9 +60,28 @@ A new credential is saved only after it is verified, and applies without a resta
 
 ## Publish
 
-Agents call `get_guide` for formats, examples, limits and style, then `list_entries` or `read_entry` for current versions, `validate_change`, and `apply_change`. Create with `expectedVersion: null`; replace or delete with the version you read. An update replaces the whole entry, so resend unchanged asset references. After a conflict, timeout or disconnect, read the entry again before retrying: a push may already have succeeded. A successful push does not prove the website has refreshed.
+Each entry is a folder you and your agents can both edit:
 
-If the content checkout has uncommitted changes or its history diverges from the remote, publishing stops. Preserve your local work and reconcile it; do not force-push. To undo a deletion, restore the entry and its assets from an earlier Git revision.
+```text
+projects/my-project/
+  index.md        metadata, then the article; <App name="demo" /> places a demo
+  assets/         images
+  apps/demo/      index.html, app.css, app.js, and optional src/
+```
+
+From any project, ask your agent to write or update an entry. It works in this order:
+
+1. `open_entry` downloads the current files into the project, or starts a new entry.
+2. You and the agent edit those files.
+3. `preview_entry` checks them and gives you a private link with the site's real design.
+4. `save_draft` keeps unfinished work without changing the site.
+5. `publish_entry` makes that version public and clears its draft. `delete_entry` discards a draft or removes a published entry.
+
+Published entries live on the `publish` branch and drafts on `drafts`, both in `portfolio-content` and in the remote repository. The website reads only `publish`. Your checkout stays on `publish`; read a draft with `git show drafts:projects/my-project/index.md`.
+
+The copy in your project is temporary, so open the entry again before a new round of edits. If the entry changed in the meantime, the server refuses to overwrite it and the agent merges the two versions. After a timeout or disconnect, open it again before retrying: a push may already have succeeded. The website can take a couple of minutes to update, and will not update while any published entry is invalid.
+
+If the content checkout has uncommitted changes, publishing stops but drafts still work. If a branch diverges from the remote, writing to it stops. Preserve your local work and reconcile it; do not force-push. To undo a deletion, restore the folder from an earlier Git revision.
 
 ## Develop
 

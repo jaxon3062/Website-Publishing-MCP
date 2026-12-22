@@ -6,9 +6,13 @@ import { Failure } from './process.ts';
 export const recovery = 'Your MCP login is still valid; do not sign in again. The owner must restore storage access with ' +
   '`pnpm portfolio-mcp auth login` in the portfolio-mcp folder.';
 
+/** Holds unfinished work. The website never reads it. */
+export const draftsBranch = 'drafts';
+
 const branch = z.string().max(200)
   .regex(/^[\w-]+(?:[./][\w-]+)*$/, 'Use a plain branch name such as publish.')
-  .refine(name => !name.startsWith('-') && !/\.lock(?:\/|$)/.test(name), 'Use a plain branch name such as publish.');
+  .refine(name => !name.startsWith('-') && !/\.lock(?:\/|$)/.test(name), 'Use a plain branch name such as publish.')
+  .refine(name => name.split('/')[0]!.toLowerCase() !== draftsBranch, 'The drafts branch is reserved for unfinished work.');
 
 const remotes = {
   github: /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[\w.-]+\.git$/,

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 
-export type Problem = { code: string; pointer: string; message: string };
+export type Problem = { code: string; pointer: string; message: string; file?: string; line?: number };
 
 export class Failure extends Error {
   readonly errors: Problem[];
