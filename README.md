@@ -31,11 +31,20 @@ Remote repositories must already exist and may be empty. Setup confirms read and
 pnpm personal-web-publish connect claude   # or codex, omp
 ```
 
-This adds a user-level entry, prints a one-time code and starts the app's own sign-in. Enter the code on the page that opens. The app stores and renews its login; no GitHub sign-in is involved. In omp, finish with `/mcp reload` and `/mcp reauth personal-web-publish`.
+This adds a user-level entry and the workflow skill, prints a one-time code and starts the app's own sign-in. Enter the code on the page that opens. The app stores and renews its login; no GitHub sign-in is involved. In omp, finish with `/mcp reload` and `/mcp reauth personal-web-publish`.
 
 For any other app, add the address above as an HTTP server, run `pnpm personal-web-publish pair <name>` and sign in from the app. Codes last 10 minutes and work once. Names appear in the content history. Pairing the same name again replaces its previous login once the new one succeeds. Use different names for separate profiles. A login unused for 90 days expires.
 
 `clients` lists connected apps and `revoke <name>` disconnects one.
+
+## Skills
+
+| Skill | How agents get it | What it covers |
+|---|---|---|
+| `skills/publish-to-website` | Linked into the app's user-level skills folder by `init` and `connect` | The workflow: write, preview, save, publish, revise |
+| `skills/website-writing` | Returned by `get_guide` | The owner's voice and article structure |
+
+For an app you connected earlier, run `pnpm personal-web-publish skill <claude|codex|omp>`. Claude Code reads `~/.claude/skills`; Codex and omp share `~/.agents/skills`. Another skill with the same name is never replaced. The link points to this folder, so edits to the workflow apply to new sessions at once. After editing the writing guide, run `pnpm run deploy`. To remove the workflow skill, delete the link.
 
 ## Run
 

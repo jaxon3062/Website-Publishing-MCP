@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
-import { availableClients, clients, endpoint } from './clients.ts';
+import { availableClients, clients, endpoint, installSkill } from './clients.ts';
 import { findRepository, issueToken, listRepositories, revoke, signIn, type Repository } from './cloudflare.ts';
 import { admin, applyMode, build, container, modes, readState, run, status, writeState, type Mode } from './service.ts';
 
@@ -17,7 +17,8 @@ const usage = `Usage: pnpm personal-web-publish <command>
   init                       Choose storage, startup mode and apps
   auth login                 Renew or replace the storage credential
   pair <app>                 Print a one-time code for connecting an app
-  connect <claude|codex|omp> Register an installed app and sign it in
+  connect <claude|codex|omp> Register an installed app, add the workflow skill and sign it in
+  skill <claude|codex|omp>   Add only the workflow skill to an app
   clients                    List connected apps
   revoke <app>               Disconnect an app
   mode <login|manual|demand> Change how the server starts
@@ -115,10 +116,22 @@ function pair(app: string) {
   console.log(`\nPairing code for ${app}: ${code}\nValid for 10 minutes, one use. Enter it on the page your app opens.`);
 }
 
-function connectApp(app: string) {
+function supported(app: string) {
   const client = clients[app];
   if (!client) throw new Error(`Choose ${Object.keys(clients).join(', ')}. Other apps: add ${endpoint} as an HTTP server, then run \`pair <app>\`.`);
+  return client;
+}
+
+function addSkill(app: string) {
+  supported(app);
+  console.log(`Workflow skill: ${installSkill(app)}`);
+}
+
+function connectApp(app: string) {
+  const client = supported(app);
   client.register();
+  // The tools work without the skill, so a name clash should not stop the sign-in.
+  try { addSkill(app); } catch (error) { console.error((error as Error).message); }
   pair(app);
   if (!client.login) console.log(`Finish ${client.hint}`);
   else if (!client.login()) console.log(`Sign-in did not finish. Retry with: ${client.hint}`);
@@ -195,6 +208,7 @@ async function main([command, argument, ...extra]: string[]) {
     }
     case 'pair': return pair(required());
     case 'connect': return connectApp(required());
+    case 'skill': return addSkill(required());
     case 'clients': {
       const labels = admin(['clients']).clients as string[];
       return console.log(labels.join('\n') || 'No apps connected.');

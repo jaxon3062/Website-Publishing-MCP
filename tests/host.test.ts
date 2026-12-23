@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
-import { clients, endpoint } from '../scripts/clients.ts';
+import { clients, endpoint, installSkill } from '../scripts/clients.ts';
 import { findRepository, issueToken, listRepositories, signIn } from '../scripts/cloudflare.ts';
 import { composeEnv, launchAgent, readState, writeState } from '../scripts/service.ts';
 import { createWake } from '../scripts/wake.ts';
@@ -160,6 +160,33 @@ else { reply({ error: { message: 'Repository not found' } }); process.exit(1); }
 
   process.env.PATH = join(dir, 'empty');
   assert.throws(signIn, /Install the Cloudflare CLI/);
+});
+
+test('the workflow skill reaches each app\'s own folder, repairs a broken link and never replaces another skill', t => {
+  const home = mkdtempSync(join(tmpdir(), 'portfolio-skill-'));
+  const { HOME, CLAUDE_CONFIG_DIR } = process.env;
+  t.after(() => {
+    process.env.HOME = HOME;
+    if (CLAUDE_CONFIG_DIR !== undefined) process.env.CLAUDE_CONFIG_DIR = CLAUDE_CONFIG_DIR;
+    rmSync(home, { recursive: true });
+  });
+  process.env.HOME = home;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  const claude = join(home, '.claude/skills/publish-to-website');
+  const shared = join(home, '.agents/skills/publish-to-website');
+  assert.deepEqual(['claude', 'codex', 'omp', 'claude'].map(installSkill), [claude, shared, shared, claude]);
+  assert.match(readFileSync(join(claude, 'SKILL.md'), 'utf8'), /^---\nname: publish-to-website\n/);
+  const target = readlinkSync(shared);
+  unlinkSync(shared);
+  symlinkSync(join(home, 'moved'), shared);
+  installSkill('omp');
+  assert.equal(readlinkSync(shared), target);
+
+  unlinkSync(claude);
+  mkdirSync(claude);
+  writeFileSync(join(claude, 'SKILL.md'), 'mine');
+  assert.throws(() => installSkill('claude'), /different skill/);
+  assert.equal(readFileSync(join(claude, 'SKILL.md'), 'utf8'), 'mine');
 });
 
 test('omp registration preserves other settings, repeats safely and refuses conflicts', t => {

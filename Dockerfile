@@ -26,6 +26,7 @@ COPY --from=site /site/dist/ /app/portfolio-website/dist/
 COPY --from=website scripts/ /app/portfolio-website/scripts/
 COPY --from=website src/lib/contract.ts src/lib/entry-file.ts src/lib/snapshot.ts /app/portfolio-website/src/lib/
 COPY src/ src/
+COPY skills/website-writing/ skills/website-writing/
 ARG HOST_UID=1000
 ARG HOST_GID=1000
 RUN install -d -m 700 -o "$HOST_UID" -g "$HOST_GID" /state

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 export const endpoint = 'http://127.0.0.1:47831/mcp';
 const name = 'personal-web-publish';
@@ -73,6 +73,25 @@ export const clients: Record<string, { register: () => void; login?: () => boole
     hint: `inside omp: /mcp reload, then /mcp reauth ${name}`,
   },
 };
+
+const skill = resolve(import.meta.dirname, '../skills/publish-to-website');
+
+/** Links the workflow skill, so every app reads this one copy. Codex and omp share a skills folder. */
+export function installSkill(app: string) {
+  const folder = app === 'claude'
+    ? join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'skills')
+    : join(homedir(), '.agents', 'skills');
+  const link = join(folder, basename(skill));
+  if (existsSync(link)) {
+    if (realpathSync(link) === realpathSync(skill)) return link;
+    throw new Error(`${link} is a different skill. Rename or remove it, then run \`pnpm personal-web-publish skill ${app}\`.`);
+  }
+  // Only a broken link can remain here, for example after this folder moved.
+  if (lstatSync(link, { throwIfNoEntry: false })) unlinkSync(link);
+  mkdirSync(folder, { recursive: true });
+  symlinkSync(skill, link, 'dir');
+  return link;
+}
 
 export function availableClients() {
   return Object.keys(clients).filter(client => !spawnSync(client, ['--version'], { stdio: 'ignore' }).error);

@@ -234,6 +234,7 @@ test('publishes every website example, including interactive ones, in all five s
   const { call, publish } = await connect('author');
   const guide = await call('get_guide');
   assert.deepEqual([...guide.sections].sort(), ['about', 'playground', 'projects', 'research', 'writing']);
+  assert.match(guide.writing, /^---\nname: website-writing\n/);
   for (const section of guide.sections) {
     const files: Content = Object.fromEntries(guide.examples[section].map((file: { path: string; text: string }) => [file.path, file.text]));
     const target = { section, slug: section === 'about' ? 'index' : 'demo' };
