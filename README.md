@@ -77,6 +77,8 @@ From any project, ask your agent to write or update an entry. It works in this o
 4. `save_draft` keeps unfinished work without changing the site.
 5. `publish_entry` makes that version public and clears its draft. `delete_entry` discards a draft or removes a published entry.
 
+To add or replace the PDF on the site's CV page, ask your agent to submit it. `submit_cv` sends that one file and leaves the rest of the About entry unchanged; previewing and publishing then work as above. The About entry must exist first. To remove the CV, publish the About entry without `cv.pdf`.
+
 Published entries live on the `publish` branch and drafts on `drafts`, both in `portfolio-content` and in the remote repository. The website reads only `publish`. Your checkout stays on `publish`; read a draft with `git show drafts:projects/my-project/index.md`.
 
 The copy in your project is temporary, so open the entry again before a new round of edits. If the entry changed in the meantime, the server refuses to overwrite it and the agent merges the two versions. After a timeout or disconnect, open it again before retrying: a push may already have succeeded. The website can take a couple of minutes to update, and will not update while any published entry is invalid.

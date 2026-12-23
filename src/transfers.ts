@@ -4,6 +4,8 @@ import type { Files } from './files.ts';
 import { Failure } from './process.ts';
 
 type Item = Identity & { label: string; files: Files };
+/** With `replaces`, an upload is that one file, and the entry's other files stay as they were opened. */
+type Link = Item & { replaces?: string };
 const linkLifetime = 60 * 60_000;
 
 /** Keeps the newest items in memory. Clients can always open or upload again. */
@@ -25,10 +27,10 @@ function recent<T>(limit: number) {
  * A link can download and stage one entry. Only an authenticated tool call can save or publish what was staged.
  */
 export function createTransfers() {
-  const links = recent<Item & { expires: number }>(24);
+  const links = recent<Link & { expires: number }>(24);
   const uploads = recent<Item>(12);
   return {
-    link(item: Item) {
+    link(item: Link) {
       const expires = Date.now() + linkLifetime;
       return { token: links.add({ ...item, expires }), expires: new Date(expires).toISOString() };
     },

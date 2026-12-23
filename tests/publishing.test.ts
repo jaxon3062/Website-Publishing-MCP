@@ -244,6 +244,55 @@ test('publishes every website example, including interactive ones, in all five s
   assert(tree(repo, 'publish').some(path => path.endsWith('/index.html')));
 });
 
+test('submits a CV by replacing only cv.pdf in the About entry, with previews and conflict protection', async t => {
+  const { connect, repo, dir, previewDir } = await setup(t);
+  const { call, publish } = await connect('career');
+  const target = { section: 'about', slug: 'index' };
+  assert.match((await call('submit_cv', {}, 'NOT_FOUND')).errors[0].message, /Create about\/index/);
+
+  const files: Content = { 'index.md': '---\ntitle: About\nsummary: A student.\n---\n\n![dot](assets/dot.gif)\n', 'assets/dot.gif': gif(100) };
+  await publish(files, target);
+  const pdf = (body: string | Buffer) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from(body), Buffer.from('\n%%EOF\n')]);
+  const path = join(dir, "my 'final' CV.pdf");
+  async function submit(bytes: Buffer) {
+    await writeFile(path, bytes);
+    const opened = await call('submit_cv');
+    const { stdout } = await promisify(execFile)('bash', ['-c', opened.transfer.upload], { env: { ...process.env, PDF: path } });
+    return { opened, sent: JSON.parse(stdout) };
+  }
+
+  const first = await submit(pdf('one'));
+  assert.equal(first.opened.replaces, false);
+  assert.deepEqual(first.sent.errors, [], JSON.stringify(first.sent));
+  assert.equal(tree(repo, 'publish').includes('about/index/cv.pdf'), false, 'sending a file must not publish it');
+  const shown = await call('preview_entry', { ...target, upload: first.sent.upload });
+  assert.deepEqual([shown.url, shown.cvUrl], ['http://127.0.0.1:9/', 'http://127.0.0.1:9/cv/']);
+  assert(pdf('one').equals(await readFile(join(previewDir, 'site/about/index/cv.pdf'))));
+  await call('publish_entry', { ...target, upload: first.sent.upload, base: first.opened.base });
+  assert.deepEqual(tree(repo, 'publish'), ['about/index/assets/dot.gif', 'about/index/cv.pdf', 'about/index/index.md']);
+  assert.equal(git(repo, 'show', 'publish:about/index/index.md'), String(files['index.md']).trim());
+
+  // A draft's unpublished text is kept too, and a stale CV cannot replace a newer one.
+  const second = await submit(pdf('two'));
+  assert.equal(second.opened.replaces, true);
+  const third = await submit(pdf('three'));
+  const saved = await call('save_draft', { ...target, upload: third.sent.upload, base: third.opened.base });
+  await call('save_draft', { ...target, upload: second.sent.upload, base: second.opened.base }, 'CONFLICT');
+  assert.equal((await call('submit_cv')).from, 'draft');
+  await call('publish_entry', { ...target, base: saved.base });
+  assert.match(git(repo, 'show', 'publish:about/index/cv.pdf'), /three/);
+
+  for (const bad of [Buffer.alloc(0), Buffer.from('not a PDF'), pdf(Buffer.alloc(4 * 1024 * 1024))]) {
+    const { opened, sent } = await submit(bad);
+    assert(sent.errors.length, 'the website must reject this file');
+    await call('publish_entry', { ...target, upload: sent.upload, base: opened.base }, sent.errors[0].code);
+  }
+
+  const { base } = await call('open_entry', target);
+  await publish(files, target, base);
+  assert.equal(tree(repo, 'publish').includes('about/index/cv.pdf'), false);
+});
+
 test('links and uploads are limited to one entry and one app, and archives cannot escape the folder', async t => {
   const { connect, url, dir, repo } = await setup(t);
   const a = await connect('first');

@@ -36,7 +36,9 @@ const instructions = [
   'A STORAGE_* error means the server lost access to the content repository, not that your login failed: tell the user, and do not reauthenticate or save the change elsewhere.',
 ].join(' ');
 
-const upload = z.string().describe('The upload ID returned when you sent the folder.');
+const upload = z.string().describe('The upload ID returned when you sent the files.');
+const about: Identity = { section: 'about', slug: 'index' };
+const cvFile = 'cv.pdf';
 
 function tools({ publisher, transfers, previews, preview, origin }: Services, label: string, signal: AbortSignal) {
   const server = new McpServer({ name: 'personal-web-publish', title: 'Personal Website Publish MCP', version: '2.0.0' }, { instructions });
@@ -74,6 +76,22 @@ function tools({ publisher, transfers, previews, preview, origin }: Services, la
     };
   }));
 
+  server.registerTool('submit_cv', {
+    description: 'Add or replace the PDF on the site\'s CV page. Returns a shell command that sends one PDF and keeps the rest of the About entry (about/index) as it is, plus the base. The command returns an upload ID: pass it to preview_entry, save_draft or publish_entry with section about and slug index. Nothing is saved or published yet. To remove the CV, use open_entry and upload the folder without cv.pdf.',
+    inputSchema: z.strictObject({}), annotations: readOnly,
+  }, () => respond(async () => {
+    const { files, ...opened } = await publisher.open(about, undefined, signal);
+    if (!files.has('index.md')) {
+      throw new Failure('NOT_FOUND', 'The CV belongs to the About entry, which does not exist yet. Create about/index with the user first, using open_entry.');
+    }
+    const { token, expires } = transfers.link({ ...about, label, files, replaces: cvFile });
+    return {
+      ...opened, ...about,
+      replaces: files.has(cvFile),
+      transfer: { expires, upload: `curl -sS --data-binary @"$PDF" '${origin}/transfer/${token}'` },
+    };
+  }));
+
   server.registerTool('upload_files', {
     description: 'Send a complete entry folder through the tool call, only if you cannot run the upload command from open_entry. Files you leave out are removed. Nothing is saved or published yet.',
     inputSchema: identity.extend({
@@ -97,7 +115,8 @@ function tools({ publisher, transfers, previews, preview, origin }: Services, la
     previews.delete(key);
     previews.set(key, [id, shown]);
     if (previews.size > 6) previews.delete(previews.keys().next().value!);
-    return { ...check, url: `${preview.url}/${id.section === 'about' ? 'about' : key}/` };
+    if (id.section !== about.section) return { ...check, url: `${preview.url}/${key}/` };
+    return { ...check, url: `${preview.url}/`, ...(shown.has(cvFile) ? { cvUrl: `${preview.url}/cv/` } : {}) };
   }));
 
   server.registerTool('save_draft', {
@@ -189,9 +208,10 @@ export function endpoint(settings: Settings, stateDir: string, preview?: Preview
         if (req.method !== 'POST') return reject(405);
         const body = await readBody(req);
         if (!body) return reject(413);
-        const { section, slug, label } = link;
+        const { section, slug, label, replaces } = link;
         try {
-          return res.json(await receive({ publisher, transfers }, { section, slug, label }, await unpackFiles(body), controller.signal));
+          const files = replaces ? checkFiles(new Map(link.files).set(replaces, body)) : await unpackFiles(body);
+          return res.json(await receive({ publisher, transfers }, { section, slug, label }, files, controller.signal));
         } catch (error) {
           return res.status(422).json({ errors: problems(error) });
         }
